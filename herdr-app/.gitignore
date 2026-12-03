@@ -1,0 +1,4 @@
+# Written into mod folders by herdr-app itself.
+gpui-kit.d.ts
+jsconfig.json
+*.error

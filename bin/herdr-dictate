@@ -1,0 +1,3 @@
+#!/bin/sh
+# herdr-dictate: see herdr-dictate.ts.
+exec node "$(dirname -- "$(readlink -f -- "$0")")/herdr-dictate.ts" "$@"

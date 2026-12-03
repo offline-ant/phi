@@ -1,0 +1,5 @@
+{
+  "place": "none",
+  "title": "Tabs (phi: + starts Pi, usage chip)",
+  "palette": [{ "title": "Refresh Claude/Codex usage", "command": "phi-tabs.usage-refresh", "words": "usage quota limits" }]
+}

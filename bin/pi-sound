@@ -1,0 +1,3 @@
+#!/bin/sh
+# pi-sound: dictation, speech, sounds and notifications; see docs/sound.md.
+exec node "$(dirname -- "$(readlink -f -- "$0")")/../extensions/sound/main.ts" "$@"

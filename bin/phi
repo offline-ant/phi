@@ -1,0 +1,316 @@
+#!/usr/bin/env bash
+# phi: the desktop side of phi, for the person at the screen (not the agents' user).
+#
+#   phi share            lend this desktop's microphone, speaker and notifications to every
+#                        machine of your hc core (`hc machine ls`), following added and removed
+#                        machines, until stopped (desktop autostart)
+#   phi app              start `phi share` if it does not run, then open the Herdr app
+#   phi install-app [SOURCE]
+#                        copy phi's Herdr app layout and mods into ~/.config/herdr-app and switch
+#                        to the layout; SOURCE is a phi checkout, `[user@]host:path` over SSH
+#   phi update [SOURCE]  replace this script with SOURCE's bin/phi
+#   phi status           shares, devices, machines and the app
+#
+# SOURCE defaults to the checkout this script runs from, else the last one used
+# (~/.config/phi/source). Sharing needs bash 5.1+, socat, flock and SSH access to each
+# machine (hc's machines are SSH destinations); parecord/pacat (PulseAudio or PipeWire)
+# and notify-send provide the devices. A device kind this desktop lacks is not offered,
+# so a desktop without a microphone never wins the agents' "newest answering" choice.
+# See docs/desktop.md and docs/sound.md (device sharing, protocol 1).
+
+set -u
+self=$(readlink -f -- "$0")
+state=${XDG_STATE_HOME:-$HOME/.local/state}/phi
+config=${XDG_CONFIG_HOME:-$HOME/.config}/phi
+hc_cmd=${PHI_HC:-hc}
+poll=${PHI_SHARE_POLL:-15}
+
+die() { printf 'phi: %s\n' "$*" >&2; exit 1; }
+log() { printf '%s %s\n' "$(date '+%F %T')" "$*"; }
+
+# Own connections, never a ControlMaster's: a multiplexed `ssh -N -R` hands its forwards to
+# the master and exits at once, so the share would see its forwarder end.
+ssh_batch=(-o BatchMode=yes -o ConnectTimeout=10 -o ControlPath=none)
+
+# hc's SSH machines as "NAME<TAB>TARGET" lines; machines reached through a --via command
+# have no SSH destination to forward to and are left out.
+machines() {
+	local json
+	json=$("$hc_cmd" machine ls --json) || return 1
+	printf '%s' "$json" | tr -d '\n' | sed 's/^.*"machines":\[//; s/\]}[[:space:]]*$//; s/},{/}\n{/g' |
+		while IFS= read -r object; do
+			local name target
+			[[ $object == *'"via":false'* ]] || continue
+			name=$(printf '%s' "$object" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p')
+			target=$(printf '%s' "$object" | sed -n 's/.*"target":"\([^"]*\)".*/\1/p')
+			if [[ $name =~ ^[A-Za-z0-9._@-]+$ && -n $target && $target != -* ]]; then printf '%s\t%s\n' "$name" "$target"; fi
+		done
+}
+
+# Device kinds this desktop has now, in protocol order. With pactl, a microphone needs a
+# capture source other than a monitor, and a speaker a sink; without pactl, the tool decides.
+device_kinds() {
+	local kinds=() pactl=''
+	command -v pactl >/dev/null && pactl=1
+	if command -v parecord >/dev/null && { [ -z "$pactl" ] || pactl list short sources 2>/dev/null | awk '$2 !~ /\.monitor$/ {found=1} END {exit !found}'; }; then
+		kinds+=(mic)
+	fi
+	if command -v pacat >/dev/null && { [ -z "$pactl" ] || [ -n "$(pactl list short sinks 2>/dev/null)" ]; }; then
+		kinds+=(speaker)
+	fi
+	command -v notify-send >/dev/null && kinds+=(notify)
+	printf '%s' "${kinds[*]}"
+}
+
+# The device programs socat runs per connection. Standard output is the connection: for a
+# speaker or notification only the status line goes there (protocol 1).
+write_programs() {
+	local dir=$1
+	printf '#!/bin/sh\nexec parecord --raw --format=s16le --rate=16000 --channels=1\n' >"$dir/mic"
+	cat >"$dir/speaker" <<'EOF'
+#!/bin/sh
+pacat --playback --raw --format=s16le --rate=44100 --channels=1 >&2
+status=$?
+if [ "$status" -eq 0 ]; then echo ok; else echo "error $status"; fi
+EOF
+	cat >"$dir/notify" <<'EOF'
+#!/bin/sh
+status=0
+if IFS= read -r title || [ -n "$title" ]; then
+	body=$(cat)
+	notify-send --app-name=phi -- "$title" ${body:+"$body"} >&2 || status=$?
+fi
+if [ "$status" -eq 0 ]; then echo ok; else echo "error $status"; fi
+EOF
+	chmod 700 "$dir/mic" "$dir/speaker" "$dir/notify"
+}
+
+# One machine's connection, reconnecting: prepare the agents' share directory there
+# (`pi-sound share-dir` through hc), forward this desktop's listeners into it with one
+# `ssh -N -R` per connection ID, and release the ID's sockets when it ends. It reconnects
+# with a new ID when the forward ends or the desktop's device kinds change.
+share_machine() {
+	local name=$1 target=$2 dir=$3 device id='' remote kinds forwarder='' sleeper='' kind exited
+	local -a forwards
+	release() {
+		[ -n "$id" ] && "$hc_cmd" exec --on "$name" --timeout 20 pi-sound share-release "$id" </dev/null >/dev/null 2>&1
+		id=
+	}
+	stop_machine() {
+		[ -n "$forwarder" ] && kill "$forwarder" 2>/dev/null
+		[ -n "$sleeper" ] && kill "$sleeper" 2>/dev/null
+		wait 2>/dev/null
+		release
+		exit 0
+	}
+	trap stop_machine TERM INT HUP
+	device=$(uname -n)
+	device=${device%%.*}
+	device=$(printf '%s' "$device" | tr -c 'A-Za-z0-9_-' '_')
+	while :; do
+		kinds=$(cat "$dir/kinds" 2>/dev/null)
+		if [ -n "$kinds" ] && remote=$("$hc_cmd" exec --on "$name" --timeout 20 pi-sound share-dir </dev/null 2>&1) &&
+			[[ $remote == /* && $remote != *$'\n'* ]]; then
+			id=${device:-device}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
+			forwards=()
+			for kind in $kinds; do forwards+=(-R "$remote/$id.$kind.sock:$dir/$kind.sock"); done
+			log "$name: sharing $kinds as $target:$remote/$id.*.sock"
+			ssh -N "${ssh_batch[@]}" -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 \
+				-o ServerAliveCountMax=2 "${forwards[@]}" -- "$target" </dev/null &
+			forwarder=$!
+			# Until the forward ends or the desktop's devices change (a microphone plugged in or out).
+			while :; do
+				sleep "$poll" &
+				sleeper=$!
+				wait -n -p exited "$forwarder" "$sleeper"
+				[ "$exited" = "$sleeper" ] || break
+				sleeper=
+				[ "$(cat "$dir/kinds" 2>/dev/null)" = "$kinds" ] && continue
+				log "$name: devices changed; reconnecting"
+				break
+			done
+			kill "$forwarder" ${sleeper:+"$sleeper"} 2>/dev/null
+			wait "$forwarder" 2>/dev/null
+			forwarder= sleeper=
+			release
+		elif [ -n "$kinds" ]; then
+			log "$name: cannot prepare its share directory: ${remote:-no answer} (is phi's pi-sound on its PATH?)"
+		fi
+		sleep 5 &
+		sleeper=$!
+		wait "$sleeper"
+		sleeper=
+	done
+}
+
+# The listeners socat runs on this desktop, one per kind, shared by every machine's forward.
+# unlink-early replaces a dead listener's socket. A speaker or notify delivery settles when the
+# device closes, so -t (seconds after the host's EOF) only bounds a hung player.
+start_listener() {
+	local dir=$1 kind=$2
+	case $kind in
+	mic) socat "UNIX-LISTEN:$dir/mic.sock,fork,unlink-early,mode=600" "EXEC:$dir/mic" 2>/dev/null & ;;
+	*) socat -t 3600 "UNIX-LISTEN:$dir/$kind.sock,fork,unlink-early,mode=600" "EXEC:$dir/$kind" & ;;
+	esac
+}
+
+share() {
+	local dir kinds name target line exited kind
+	local -A listener=() child=() child_target=() wanted=()
+	((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501)) || die "sharing needs bash 5.1 or newer"
+	command -v socat >/dev/null || die "sharing needs socat"
+	command -v flock >/dev/null || die "sharing needs flock (util-linux)"
+	mkdir -p -m 700 "$state" || die "cannot create $state"
+	exec 9>>"$state/share.lock"
+	flock -n 9 || die "phi share already runs (pid $(cat "$state/share.pid" 2>/dev/null || echo unknown))"
+	echo $$ >"$state/share.pid"
+	dir=$(mktemp -d "${TMPDIR:-/tmp}/phi-share.XXXXXX") || die "cannot create a socket directory"
+	case $dir in *[!A-Za-z0-9_./-]*) rm -rf -- "$dir"; die "unsupported characters in TMPDIR path $dir" ;; esac
+	write_programs "$dir"
+	cleanup() {
+		local pids=("${child[@]}" "${listener[@]}")
+		[ ${#pids[@]} -gt 0 ] && kill "${pids[@]}" 2>/dev/null
+		wait 2>/dev/null
+		rm -rf -- "$dir"
+		rm -f -- "$state/share.pid"
+	}
+	trap cleanup EXIT
+	trap 'exit 0' TERM INT HUP
+	while :; do
+		kinds=$(device_kinds)
+		[ "$kinds" = "$(cat "$dir/kinds" 2>/dev/null)" ] || { log "devices: ${kinds:-none}"; printf '%s' "$kinds" >"$dir/kinds"; }
+		for kind in $kinds; do
+			if [ -n "${listener[$kind]:-}" ] && ! kill -0 "${listener[$kind]}" 2>/dev/null; then
+				log "the $kind listener stopped"
+				unset 'listener[$kind]'
+			fi
+			[ -n "${listener[$kind]:-}" ] || { start_listener "$dir" "$kind"; listener[$kind]=$!; }
+		done
+		wanted=()
+		if line=$(machines); then
+			while IFS=$'\t' read -r name target; do
+				[ -n "$name" ] && wanted[$name]=$target
+			done <<<"$line"
+			for name in "${!child[@]}"; do
+				if [ "${wanted[$name]:-}" != "${child_target[$name]}" ] || ! kill -0 "${child[$name]}" 2>/dev/null; then
+					[ -n "${wanted[$name]:-}" ] || log "$name: no longer an hc machine"
+					kill "${child[$name]}" 2>/dev/null
+					wait "${child[$name]}" 2>/dev/null
+					unset 'child[$name]' 'child_target[$name]'
+				fi
+			done
+			for name in "${!wanted[@]}"; do
+				[ -n "${child[$name]:-}" ] && continue
+				share_machine "$name" "${wanted[$name]}" "$dir" 9>&- &
+				child[$name]=$!
+				child_target[$name]=${wanted[$name]}
+			done
+		else
+			log "cannot list hc machines; keeping the current shares"
+		fi
+		sleep "$poll" &
+		wait $!
+	done
+}
+
+share_running() {
+	[ -e "$state/share.lock" ] && command -v flock >/dev/null && ! flock -n "$state/share.lock" true
+}
+
+herdr_app() {
+	command -v herdr-app 2>/dev/null || { [ -x "$HOME/.local/share/herdr-app/herdr-app" ] && echo "$HOME/.local/share/herdr-app/herdr-app"; }
+}
+
+app() {
+	local program
+	[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] ||
+		die "no desktop session here (WAYLAND_DISPLAY and DISPLAY are unset): start phi app from your desktop, not over su or ssh"
+	program=$(herdr_app) || die "the Herdr app is not installed: curl -fsSL https://releases.herdr.dev/app/install.sh | sh"
+	mkdir -p -m 700 "$state"
+	if ! share_running; then
+		setsid -f "$self" share >>"$state/share.log" 2>&1 </dev/null
+		echo "phi: sharing this desktop's devices (log: $state/share.log)"
+	fi
+	if pgrep -u "$(id -u)" -x herdr-app >/dev/null; then
+		echo "phi: the Herdr app is already open"
+	else
+		setsid -f "$program" >/dev/null 2>&1 </dev/null
+	fi
+}
+
+# SOURCE: an argument, else this script's own checkout, else the saved one.
+source_of() {
+	local source=${1:-}
+	if [ -z "$source" ] && [ -f "$(dirname -- "$self")/../herdr-app/layouts/phi.json" ]; then
+		source=$(cd -- "$(dirname -- "$self")/.." && pwd)
+	fi
+	[ -n "$source" ] || source=$(cat "$config/source" 2>/dev/null)
+	[ -n "$source" ] || die "name a phi checkout: phi $command [user@]host:path or a local path"
+	[[ $source != -* ]] || die "invalid source: $source"
+	mkdir -p "$config" && printf '%s\n' "$source" >"$config/source"
+	printf '%s' "$source"
+}
+
+# Print the tar of PATHS (relative to SOURCE) on standard output.
+source_tar() {
+	local source=$1
+	shift
+	if [[ $source == *:* ]]; then
+		ssh "${ssh_batch[@]}" -T -- "${source%%:*}" "tar -C '${source#*:}' -cf - $*" </dev/null
+	else
+		tar -C "$source" -cf - "$@"
+	fi
+}
+
+install_app() {
+	local source home=${HERDR_APP_HOME:-$HOME/.config/herdr-app} program mod
+	source=$(source_of "${1:-}") || exit 1
+	mkdir -p "$home"
+	source_tar "$source" herdr-app/layouts herdr-app/mods | tar -xf - -C "$home" --strip-components=1 ||
+		die "cannot copy the layout and mods from $source"
+	echo "phi: installed phi's layout and mods from $source into $home"
+	program=$(herdr_app) || { echo "phi: the Herdr app is not installed; select the phi layout once it is"; return; }
+	for mod in phi-tabs phi-pane phi-usage; do "$program" check "$home/mods/$mod" || die "mod $mod does not load"; done
+	if pgrep -u "$(id -u)" -x herdr-app >/dev/null; then
+		"$program" do layout.switch '{"name":"phi"}' >/dev/null && echo "phi: switched the Herdr app to the phi layout"
+	else
+		echo "phi: open the app (phi app) and switch to the phi layout (ctrl-shift-l cycles layouts)"
+	fi
+}
+
+update() {
+	local source temporary
+	source=$(source_of "${1:-}") || exit 1
+	temporary=$(mktemp "$self.XXXXXX") || die "cannot write beside $self"
+	if source_tar "$source" bin/phi | tar -xOf - bin/phi >"$temporary" && bash -n "$temporary" && head -1 "$temporary" | grep -q bash; then
+		chmod 755 "$temporary" && mv -f "$temporary" "$self" && echo "phi: updated $self from $source"
+	else
+		rm -f "$temporary"
+		die "could not fetch bin/phi from $source"
+	fi
+}
+
+status() {
+	local name target
+	if share_running; then echo "share     running (pid $(cat "$state/share.pid" 2>/dev/null), log $state/share.log)"
+	else echo "share     not running"; fi
+	echo "devices   $(device_kinds)"
+	echo "machines"
+	machines | while IFS=$'\t' read -r name target; do
+		# Device connections there, newest first: the newest answering one of each kind wins.
+		printf '  %-12s %-24s %s\n' "$name" "$target" "$("$hc_cmd" exec --on "$name" --timeout 20 pi-sound share-list </dev/null 2>/dev/null |
+			grep -o '"id":"[^"]*"' | cut -d'"' -f4 | tr '\n' ' ')"
+	done
+	if pgrep -u "$(id -u)" -x herdr-app >/dev/null; then echo "app       open"; else echo "app       not open"; fi
+}
+
+command=${1:-}
+case $command in
+share) [ $# -eq 1 ] || die "usage: phi share"; share ;;
+app) [ $# -eq 1 ] || die "usage: phi app"; app ;;
+install-app) [ $# -le 2 ] || die "usage: phi install-app [SOURCE]"; install_app "${2:-}" ;;
+update) [ $# -le 2 ] || die "usage: phi update [SOURCE]"; update "${2:-}" ;;
+status) [ $# -eq 1 ] || die "usage: phi status"; status ;;
+-h | --help | help | "") sed -n '2,20s/^# \{0,1\}//p' "$self" ;;
+*) die "unknown command $command (phi --help)" ;;
+esac
