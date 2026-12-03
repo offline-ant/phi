@@ -28,7 +28,7 @@ test("existing review and progress snippet shortcuts insert the new instructions
 });
 
 test("workflow plan reviews use do with optional model rank", () => {
-  const workflow = readFileSync(new URL("../../../extensions/guidance/workflow-template.md", import.meta.url), "utf8");
+  const workflow = readFileSync(new URL("../../../extensions/workboard/workflow-template.md", import.meta.url), "utf8");
   assert.match(workflow, /review it with `do`\s+\(request a different model with `rank` if configured\)/);
   assert.match(workflow, /Prefer `do`/);
   assert.doesNotMatch(workflow, /context\s*[:=]|fresh_look|clean-context/);
