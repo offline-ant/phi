@@ -66,19 +66,19 @@ test("each call respects current cwd, shell settings, prefix and project trust",
   const fixture = workspace(t);
   const shell = (label: string) => {
     const file = join(fixture.root, `${label}.sh`);
-    writeFileSync(file, `#!/bin/sh\nexport PHIMACS_SHELL=${label}\nexec /bin/bash "$@"\n`, { mode: 0o700 });
+    writeFileSync(file, `#!/bin/sh\nexport TEST_SHELL=${label}\nexec /bin/bash "$@"\n`, { mode: 0o700 });
     return file;
   };
   writeFileSync(join(fixture.agent, "settings.json"), JSON.stringify({
-    shellPath: shell("global"), shellCommandPrefix: "export PHIMACS_PREFIX=global",
+    shellPath: shell("global"), shellCommandPrefix: "export TEST_PREFIX=global",
   }));
   const [tool] = extension();
-  const command = 'printf "%s|%s|%s|%s" "$PWD" "$PHIMACS_SHELL" "$PHIMACS_PREFIX" "$PI_SESSION_ID"';
+  const command = 'printf "%s|%s|%s|%s" "$PWD" "$TEST_SHELL" "$TEST_PREFIX" "$PI_SESSION_ID"';
   for (const label of ["first", "second"]) {
     const cwd = join(fixture.root, label);
     mkdirSync(join(cwd, ".pi"), { recursive: true });
     writeFileSync(join(cwd, ".pi", "settings.json"), JSON.stringify({
-      shellPath: shell(label), shellCommandPrefix: `export PHIMACS_PREFIX=${label}`,
+      shellPath: shell(label), shellCommandPrefix: `export TEST_PREFIX=${label}`,
     }));
     const result = await tool.execute(label, { command }, undefined, undefined, fixture.context(cwd));
     assert.equal(text(result), `${cwd}|${label}|${label}|bash-fixture`);

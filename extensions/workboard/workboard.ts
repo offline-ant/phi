@@ -12,7 +12,7 @@ const WORKBOARD_CUSTOM_TYPE = "phi:workboard";
 
 const WORKBOARD_TEMPLATE = `# Workboard
 
-Active operational state for this repository. Phimacs autoloads this file; update
+Active operational state for this repository. phi autoloads this file; update
 it with \`edit\` whenever task state, blockers, decisions, handoffs, or plans
 change.
 
