@@ -1,0 +1,311 @@
+// panel-start/read/send/close: named shell terminals in hc, here or on an added machine. hc keeps the
+// record: labels hold the name, the capture log and the shared wait cursor. A panel ends with the Pi that
+// started it (hc does it here; this Pi does it on other machines when it quits).
+import { setTimeout as delay } from "node:timers/promises";
+import { DEFAULT_MAX_LINES, truncateTail, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { hcKill, hcRemove, hcTerminal, hcTerminals, isHcError, type Hc, type HcTerminal } from "../../lib/hc.ts";
+import { localMachine, machineFor, remoteMachine, type Machine } from "./machine.ts";
+import { capturedArgv, commandOutput, GDB_COMMAND, logSize, outputSince, PROMPT_INTEGRATION, promptReporting, promptWarning, scanOutput, type Log } from "./panel-output.ts";
+import { requireHc } from "./place.ts";
+import { renderCall } from "./render.ts";
+import { ownTerminal, releaseTerminal, startTerminal } from "./runner.ts";
+
+const DEFAULT_LINES = 500;
+/** Terminals answer input asynchronously; settle briefly so the returned output shows the effect. */
+const SETTLE_MS = 250;
+const COMMAND_GRACE_MS = 5000;
+const POLL_MS = 150;
+/** Typing waits out a person's draft (hc's draft_wait, 60 s by default) before it answers. */
+const TYPE_TIMEOUT_MS = 90_000;
+const NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+
+export interface Panel {
+  name: string;
+  address: string;
+  machine: Machine;
+  log: Log;
+  terminal: HcTerminal;
+  /** Output before this offset was already returned. */
+  cursor: number;
+  /** Log size when text was last typed with panel-send. */
+  input?: number;
+}
+
+export function validateName(name: string): string {
+  if (!NAME_RE.test(name)) throw new Error("Panel names start with a lowercase letter and contain at most 32 lowercase letters, digits, '_' or '-'.");
+  return name;
+}
+
+/** Start and close of one name wait for each other; lookups wait for both, so a tool batch acts in call order. */
+const operations = new Map<string, Promise<unknown>>();
+export async function withNameOperation<T>(name: string, action: () => Promise<T>): Promise<T> {
+  const previous = operations.get(name) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(action);
+  operations.set(name, next);
+  try { return await next; }
+  finally { if (operations.get(name) === next) operations.delete(name); }
+}
+const settled = async (name: string): Promise<void> => { await operations.get(name)?.catch(() => undefined); };
+
+const machineOf = (hc: Hc, address: string): Machine => {
+  const slash = address.indexOf("/");
+  return slash < 0 ? localMachine : remoteMachine(hc, address.slice(0, slash));
+};
+
+function toPanel(hc: Hc, terminal: HcTerminal): Panel {
+  const machine = machineOf(hc, terminal.address);
+  const input = terminal.labels["phi.input"];
+  return {
+    name: terminal.labels["phi.name"], address: terminal.address, machine, terminal,
+    log: { machine, file: terminal.labels["phi.log"] },
+    cursor: Number(terminal.labels["phi.cursor"] ?? 0) || 0,
+    ...input ? { input: Number(input) } : {},
+  };
+}
+
+export async function findPanel(hc: Hc, name: string, signal?: AbortSignal): Promise<Panel | undefined> {
+  const found = (await hcTerminals(hc, { phi: "panel", "phi.name": validateName(name) }, signal)).sort((a, b) => b.created_ms - a.created_ms)[0];
+  return found && toPanel(hc, found);
+}
+
+export async function requirePanel(hc: Hc, name: string, signal?: AbortSignal): Promise<Panel> {
+  await settled(name);
+  const panel = await findPanel(hc, name, signal);
+  if (!panel) throw new Error(`No panel named '${name}'. /orchestration lists panels.`);
+  return panel;
+}
+
+/** Remember how far output was returned (and where typed input began), for every session using the panel. */
+export async function saveCursor(hc: Hc, panel: Panel, cursor: number, input?: number | null): Promise<void> {
+  const labels: Record<string, string> = { "phi.cursor": String(cursor) };
+  if (input !== undefined) labels["phi.input"] = input === null ? "" : String(input);
+  await hc.call("terminal.label", { terminal: panel.address, labels });
+}
+
+/** The panel's live state: finished terminals report their exit code. */
+export async function panelState(hc: Hc, panel: Panel, signal?: AbortSignal): Promise<{ live: boolean; exitCode?: number }> {
+  const terminal = await hcTerminal(hc, panel.address, signal);
+  if (!terminal) throw new Error(`Panel '${panel.name}' (${panel.address}) is gone from hc. Close it and start a new one.`);
+  return terminal.state === "live" ? { live: true } : { live: false, ...terminal.exit_code != null && { exitCode: terminal.exit_code } };
+}
+
+/** Type into a terminal; hc refuses while a new terminal's screen settles, so retry that for a while. */
+async function type(hc: Hc, method: "terminal.send" | "terminal.keys", params: Record<string, unknown>, signal?: AbortSignal): Promise<void> {
+  for (const deadline = Date.now() + 15_000; ; await delay(250, undefined, { signal })) {
+    try {
+      await hc.call(method, params, { signal, timeoutMs: TYPE_TIMEOUT_MS });
+      return;
+    } catch (error) {
+      if (!isHcError(error, "unavailable") || !/still starting/.test(error.message) || Date.now() >= deadline) throw error;
+    }
+  }
+}
+
+const seconds = (ms: number): number => Math.round(ms / 100) / 10;
+const notes = (text: string, more: Array<string | undefined>): string => [text, ...more].filter(Boolean).join("\n\n") || "(no output)";
+const bounded = (text: string, lines?: number): { output: string; truncated: boolean } => {
+  const result = truncateTail(text, { maxLines: lines });
+  return { output: result.content, truncated: result.truncated };
+};
+
+const nameSchema = Type.String({ description: "Panel name." });
+const panelFields = { name: Type.String(), terminal: Type.String() };
+
+export default function panelTools(pi: ExtensionAPI, commandGraceMs = COMMAND_GRACE_MS): void {
+  /** Prompt-mark warnings already shown to the user, once per panel and program. */
+  const notified = new Set<string>();
+
+  pi.registerTool({
+    name: "panel-start",
+    label: "Start Panel",
+    description: "Start a long-running command in a named hc terminal panel: a server, watcher, or interactive program. The command runs in a bash login shell (sh without bash). "
+      + "The panel ends when this Pi quits. After its command exits, its output stays readable and its name reserved until panel-close, but it accepts no more input. "
+      + `To run several commands in sequence, start an interactive shell that reports its prompt with OSC 133 marks (\`fish\` 4+, or \`bash --rcfile ${PROMPT_INTEGRATION.bash} -i\`) and send each command with panel-send, which then returns its output and exit status; wait also works. `
+      + `For gdb, start \`${GDB_COMMAND} …\` so it reports its prompt the same way. `
+      + "Use built-in bash for ordinary foreground commands. Use wait, never sleep, to react when its output, shell prompt, or exit is ready. With `on`, it runs on that hc machine and `folder` is a path there. Returns the panel name.",
+    parameters: Type.Object({
+      name: nameSchema,
+      command: Type.String({ minLength: 1 }),
+      folder: Type.Optional(Type.String({ description: "Working directory (default: the current one; with on, that path there if it exists, else home)." })),
+      on: Type.Optional(Type.String({ minLength: 1, description: "hc machine to run it on (hc machine ls). Default: this machine." })),
+    }),
+    outputSchema: Type.Object({ ...panelFields, cwd: Type.String(), on: Type.Optional(Type.String()) }),
+    renderCall: (args) => renderCall("panel-start", args as Record<string, unknown>),
+    async execute(_id, params, signal, _onUpdate, ctx) {
+      const { hc, terminal } = requireHc();
+      const name = validateName(params.name);
+      return withNameOperation(name, async () => {
+        if (await findPanel(hc, name, signal)) throw new Error(`Panel '${name}' already exists. Close it before reusing its name.`);
+        const machine = await machineFor(hc, params.on, signal);
+        const cwd = await machine.directory(params.folder, ctx.cwd, signal);
+        const dir = await machine.tempDir("phi-panel-", signal);
+        const log = `${dir}/output.log`;
+        let address: string;
+        try {
+          address = await startTerminal({
+            hc, parent: terminal, machine, kind: "panel", name, cwd, outlive: false, rm: false,
+            argv: capturedArgv(log, params.command), extraLabels: { "phi.log": log, "phi.cursor": "0", "phi.input": "" },
+          });
+        } catch (error) {
+          await machine.remove(dir).catch(() => undefined);
+          throw error;
+        }
+        ownTerminal(hc, address);
+        return {
+          content: [{ type: "text", text: name }],
+          details: { name, terminal: address, cwd, on: machine.on, command: params.command },
+          structuredContent: { name, terminal: address, cwd, ...machine.on && { on: machine.on } },
+        };
+      });
+    },
+  });
+
+  pi.registerTool({
+    name: "panel-read",
+    label: "Read Panel",
+    description: `Read the screen and history of a panel, including one whose process has exited. Defaults to ${DEFAULT_LINES} lines, bounded to ${DEFAULT_MAX_LINES} lines or 50KB. Reads are repeatable snapshots, not an incremental log.`,
+    parameters: Type.Object({ name: nameSchema, lines: Type.Optional(Type.Integer({ minimum: 1, maximum: DEFAULT_MAX_LINES })) }),
+    outputSchema: Type.Object({
+      output: Type.String(), truncated: Type.Boolean(),
+      state: Type.Union([Type.Literal("running"), Type.Literal("idle"), Type.Literal("exited")]), ...panelFields,
+    }),
+    renderCall: (args) => renderCall("panel-read", args as Record<string, unknown>),
+    async execute(_id, params, signal) {
+      const { hc } = requireHc();
+      const panel = await requirePanel(hc, params.name, signal);
+      const lines = params.lines ?? DEFAULT_LINES;
+      const text = (await hc.call<{ text: string }>("terminal.read", { terminal: panel.address, lines }, { signal })).text;
+      const output = bounded(text.trimEnd(), lines);
+      const state = !(await panelState(hc, panel, signal)).live ? "exited"
+        : (await promptReporting(panel.log, await logSize(panel.log, signal), undefined, signal)).kind === "prompt" ? "idle" : "running";
+      return {
+        content: [{ type: "text", text: notes(output.output, [output.truncated ? "Output truncated to its last lines." : undefined,
+          state === "running" ? "Still running; use wait instead of reading again." : undefined]) }],
+        details: { name: panel.name, terminal: panel.address },
+        structuredContent: { ...output, state, name: panel.name, terminal: panel.address },
+      };
+    },
+  });
+
+  pi.registerTool({
+    name: "panel-send",
+    label: "Send to Panel",
+    description: "Type a line of text (pasted, then Enter) or press keys (hc names: enter, esc, tab, up, ctrl+c, …) in a panel, then return the output since that input. Supply exactly one of text or keys. A panel whose command has exited accepts no input. "
+      + `Text typed at a shell or gdb prompt that emits OSC 133 prompt marks (also over ssh) returns that command's whole output (and a shell's exit status) when it finishes within ${commandGraceMs / 1000} seconds; a longer command returns its output so far and is still running, so follow it with wait. `
+      + "Keys and input to a running program return the output after a short settle; use panel-read for the screen of a full-screen program. Text sent where no shell reports its prompt returns a warning: wait without match cannot see it finish.",
+    parameters: Type.Object({
+      name: nameSchema,
+      text: Type.Optional(Type.String()),
+      keys: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { minItems: 1 })),
+    }),
+    outputSchema: Type.Object({
+      output: Type.String({ description: "Output since the input." }), truncated: Type.Boolean(),
+      state: Type.Union([Type.Literal("finished"), Type.Literal("running"), Type.Literal("exited"), Type.Literal("sent")], {
+        description: "sent: not followed (keys, or input to a running program or unmarked shell).",
+      }),
+      exit_code: Type.Optional(Type.Integer()), wall_time_seconds: Type.Number(), warning: Type.Optional(Type.String()), ...panelFields,
+    }),
+    renderCall: (args) => renderCall("panel-send", args as Record<string, unknown>),
+    async execute(_id, params, signal, _onUpdate, ctx) {
+      if ((params.text === undefined) === (params.keys === undefined)) throw new Error("Supply exactly one of text or keys.");
+      const { hc } = requireHc();
+      const panel = await requirePanel(hc, params.name, signal);
+      const state = await panelState(hc, panel, signal);
+      if (!state.live) {
+        throw new Error(`The command of panel '${panel.name}' exited${state.exitCode !== undefined ? ` with status ${state.exitCode}` : ""}; input would reach nothing. `
+          + "Read its final output with panel-read, then close it and start a new panel. To run several commands in sequence, start a panel whose command is an interactive shell.");
+      }
+      const log = panel.log;
+      const before = await logSize(log, signal);
+      // Only a shell idle at its prompt reports when a typed line is done.
+      const atPrompt = params.text !== undefined && (await promptReporting(log, before, undefined, signal)).kind === "prompt";
+      const input = before;
+      await saveCursor(hc, panel, input, params.text !== undefined ? input : undefined);
+      const sentAt = Date.now();
+      if (params.text !== undefined) await type(hc, "terminal.send", { terminal: panel.address, text: params.text, force: true }, signal);
+      else await type(hc, "terminal.keys", { terminal: panel.address, keys: params.keys }, signal);
+
+      const respond = async (kind: "finished" | "running" | "exited" | "sent", text: string, shownTo: number, status?: number, warning?: string) => {
+        await saveCursor(hc, panel, shownTo);
+        const output = bounded(text);
+        const elapsed = seconds(Date.now() - sentAt);
+        const statusNote = kind === "running" ? `Still running after ${elapsed}s; use wait to follow it.`
+          : kind === "exited" ? `The panel's command exited${status !== undefined ? ` with code ${status}` : ""}.`
+          : status ? `Exit code ${status}.` : undefined;
+        return {
+          content: [{ type: "text" as const, text: notes(output.output, [output.truncated ? "Output truncated to its last lines." : undefined, statusNote, warning]) }],
+          details: { name: panel.name, terminal: panel.address },
+          structuredContent: { ...output, state: kind, ...status !== undefined && { exit_code: status }, wall_time_seconds: elapsed, ...warning && { warning }, name: panel.name, terminal: panel.address },
+        };
+      };
+
+      if (atPrompt) {
+        const deadline = Date.now() + commandGraceMs;
+        let offset = input;
+        for (;;) {
+          const scan = await scanOutput(log, offset, undefined, input, signal);
+          offset = scan.next;
+          if (scan.found?.outcome.kind === "prompt") {
+            // A nested shell's first prompt (ssh) also ends the line that started it.
+            return respond("finished", await commandOutput(log, input, scan.found.end, signal), scan.found.end, scan.found.outcome.status);
+          }
+          if (scan.more) continue;
+          const live = scan.exitStatus === undefined && Date.now() < deadline ? await panelState(hc, panel, signal) : undefined;
+          if (scan.exitStatus !== undefined || (live && !live.live)) {
+            const size = await logSize(log, signal);
+            return respond("exited", await commandOutput(log, input, size, signal), size, scan.exitStatus ?? live?.exitCode);
+          }
+          if (Date.now() >= deadline) {
+            const size = await logSize(log, signal);
+            return respond("running", await commandOutput(log, input, size, signal), size);
+          }
+          await delay(POLL_MS, undefined, { signal });
+        }
+      }
+      await delay(SETTLE_MS, undefined, { signal });
+      const size = await logSize(log, signal);
+      // Keys usually interrupt or answer a program; only typed lines are commands to wait for.
+      if (params.keys !== undefined) return respond("sent", await outputSince(log, input, size, signal), size);
+      const reporting = await promptReporting(log, size, input, signal);
+      const warning = promptWarning(reporting);
+      const key = `${panel.address}:${reporting.kind}:${reporting.kind === "program" ? reporting.mark : ""}`;
+      if (warning && ctx.hasUI && !notified.has(key)) {
+        notified.add(key);
+        ctx.ui.notify(`Panel ${panel.name}: ${warning}`, "warning");
+      }
+      return respond("sent", await commandOutput(log, input, size, signal), size, undefined, warning);
+    },
+  });
+
+  pi.registerTool({
+    name: "panel-close",
+    label: "Close Panel",
+    description: "End a panel's program, forget its terminal and capture log, and release its name.",
+    parameters: Type.Object({ name: nameSchema }),
+    renderCall: (args) => renderCall("panel-close", args as Record<string, unknown>),
+    async execute(_id, params, signal) {
+      const { hc } = requireHc();
+      const name = validateName(params.name);
+      return withNameOperation(name, async () => {
+        const panel = await findPanel(hc, name, signal);
+        if (!panel) throw new Error(`No panel named '${name}'. /orchestration lists panels.`);
+        await closePanel(hc, panel);
+        return { content: [{ type: "text", text: name }], details: { name, terminal: panel.address } };
+      });
+    },
+  });
+}
+
+/** End the program, wait for hc to see it end, then remove the record and the log. Runs to its end once started. */
+export async function closePanel(hc: Hc, panel: Panel): Promise<void> {
+  await hcKill(hc, panel.address);
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const terminal = await hcTerminal(hc, panel.address);
+    if (!terminal || terminal.state === "finished") break;
+    await delay(100);
+  }
+  await hcRemove(hc, panel.address);
+  releaseTerminal(panel.address);
+  if (panel.log.file) await panel.machine.remove(panel.log.file.replace(/\/output\.log$/, "")).catch(() => undefined);
+}

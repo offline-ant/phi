@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import * as fs from "node:fs";
+import { test } from "node:test";
+import panelTools from "../../extensions/orchestration/panels.ts";
+import waitTool from "../../extensions/orchestration/wait.ts";
+import { PROMPT_INTEGRATION } from "../../extensions/orchestration/panel-output.ts";
+import { fakeContext, fakeHc, fakePi, FakeHcError, tempDir, terminalRecord, withEnv } from "./fakes.ts";
+
+/** hc fakes that run each terminal's argv as a local process, typing into its stdin. */
+function processHc() {
+  const terminals = new Map<string, { record: any; child: ChildProcess }>();
+  let next = 1;
+  const get = (address: string) => {
+    const terminal = terminals.get(address);
+    if (!terminal) throw new FakeHcError("not_found");
+    return terminal;
+  };
+  return {
+    terminals,
+    handlers: {
+      "terminal.run": (params: any) => {
+        const address = `t${++next}`;
+        const child = spawn(params.argv[0], params.argv.slice(1), { cwd: params.cwd, env: { ...process.env, ...params.env, SHELL: "/bin/bash" }, stdio: ["pipe", "ignore", "ignore"] });
+        const record = terminalRecord(address, { ...params.labels }, { argv: params.argv, cwd: params.cwd });
+        child.on("exit", (code) => { record.state = "finished"; record.exit_code = code; });
+        terminals.set(address, { record, child });
+        return record;
+      },
+      "terminal.get": ({ terminal }: any) => get(terminal).record,
+      "terminal.list": ({ labels }: any) => ({
+        terminals: [...terminals.values()].map(({ record }) => record).filter((record) => Object.entries(labels).every(([key, value]) => record.labels[key] === value)),
+        machines: [], hidden_finished: 0,
+      }),
+      "terminal.label": ({ terminal, labels }: any) => { Object.assign(get(terminal).record.labels, labels); return get(terminal).record; },
+      "terminal.send": ({ terminal, text }: any) => { get(terminal).child.stdin!.write(`${text}\r`); return { turn: 0 }; },
+      "terminal.keys": ({ terminal, keys }: any) => { get(terminal).child.stdin!.write(keys.map((key: string) => key === "ctrl+c" ? "\x03" : key).join("")); return { turn: 0 }; },
+      "terminal.read": ({ terminal }: any) => ({ text: fs.readFileSync(get(terminal).record.labels["phi.log"], "utf8").replace(/\x1b[^\x07]*\x07/g, ""), complete: true, how: "history" }),
+      "terminal.kill": ({ terminal }: any) => { get(terminal).child.kill("SIGKILL"); return get(terminal).record; },
+      "terminal.rm": ({ terminal }: any) => { terminals.delete(terminal); return { removed: terminal }; },
+    },
+  };
+}
+
+test("panels run a marked shell: send returns a command's output and status, wait follows, close cleans up", { timeout: 20_000 }, async (t) => {
+  const fake = processHc();
+  const hc = await fakeHc(fake.handlers);
+  const dir = tempDir();
+  t.after(async () => {
+    for (const { child } of fake.terminals.values()) child.kill("SIGKILL");
+    await hc.close();
+  });
+  const pi = fakePi();
+  panelTools(pi.api, 1500);
+  waitTool(pi.api);
+  const ctx = fakeContext({ cwd: dir });
+  const tool = (name: string, params: unknown) => pi.state.tools.get(name).execute("id", params, undefined, undefined, ctx);
+  await withEnv({ HC_TERMINAL_ID: "t1", HC_TERMINAL_SOCKET: hc.socket }, async () => {
+    const started = await tool("panel-start", { name: "sh", command: `exec bash --noprofile --rcfile ${PROMPT_INTEGRATION.bash} -i` });
+    assert.equal(started.structuredContent.terminal, "t2");
+    const run = hc.calls.find((call) => call.method === "terminal.run")!.params;
+    assert.deepEqual([run.parent, run.outlive_parent, run.rm, run.labels.phi, run.labels["phi.name"]], ["t1", false, false, "panel", "sh"]);
+    await assert.rejects(tool("panel-start", { name: "sh", command: "true" }), /already exists/);
+
+    const idle = await tool("wait", { panel: "sh", timeoutSeconds: 10 });
+    assert.ok(["idle", "prompt"].includes(idle.structuredContent.state), idle.content[0].text);
+
+    const sent = await tool("panel-send", { name: "sh", text: "echo one; echo two; false" });
+    assert.equal(sent.structuredContent.state, "finished", sent.content[0].text);
+    assert.equal(sent.structuredContent.output, "one\ntwo");
+    assert.equal(sent.structuredContent.exit_code, 1);
+
+    const running = await tool("panel-send", { name: "sh", text: "sleep 2.5; echo late" });
+    assert.equal(running.structuredContent.state, "running", "longer than the follow window");
+    const waited = await tool("wait", { panel: "sh", match: "^late$", timeoutSeconds: 10 });
+    assert.equal(waited.structuredContent.state, "matched");
+
+    const read = await tool("panel-read", { name: "sh", lines: 50 });
+    assert.match(read.structuredContent.output, /late/);
+
+    const log = fake.terminals.get("t2")!.record.labels["phi.log"];
+    await tool("panel-close", { name: "sh" });
+    assert.equal(fs.existsSync(log), false, "the capture log is removed");
+    await assert.rejects(tool("panel-read", { name: "sh" }), /No panel named 'sh'/);
+  });
+});
+
+test("an exited panel refuses input and reports its exit code", { timeout: 20_000 }, async (t) => {
+  const fake = processHc();
+  const hc = await fakeHc(fake.handlers);
+  t.after(() => hc.close());
+  const pi = fakePi();
+  panelTools(pi.api);
+  waitTool(pi.api);
+  const ctx = fakeContext({ cwd: tempDir() });
+  const tool = (name: string, params: unknown) => pi.state.tools.get(name).execute("id", params, undefined, undefined, ctx);
+  await withEnv({ HC_TERMINAL_ID: "t1", HC_TERMINAL_SOCKET: hc.socket }, async () => {
+    await tool("panel-start", { name: "job", command: "echo working; exit 3" });
+    const waited = await tool("wait", { panel: "job", timeoutSeconds: 10 });
+    assert.equal(waited.structuredContent.state, "exited");
+    assert.equal(waited.structuredContent.exit_code, 3);
+    await assert.rejects(tool("panel-send", { name: "job", text: "x" }), /exited with status 3/);
+    await tool("panel-close", { name: "job" });
+  });
+});

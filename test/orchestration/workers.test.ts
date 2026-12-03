@@ -1,0 +1,135 @@
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import { test } from "node:test";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import workerTools, { WORKER_ENTRY } from "../../extensions/orchestration/workers.ts";
+import { artifact, parseRequest, type WorkerResult } from "../../extensions/orchestration/protocol.ts";
+import { runWorker } from "../../extensions/orchestration/runner.ts";
+import { localMachine } from "../../extensions/orchestration/machine.ts";
+import { hcClient } from "../../lib/hc.ts";
+import { fakeContext, fakeHc, fakePi, tempDir, terminalRecord, withEnv, type FakeHc } from "./fakes.ts";
+
+/** hc fakes where each started terminal is a worker that answers through `behave`. */
+function workerHc(behave: (env: Record<string, string>, argv: string[]) => Partial<WorkerResult> | "exit" | "hang") {
+  const terminals = new Map<string, any>();
+  let next = 1;
+  return {
+    terminals,
+    handlers: {
+      "terminal.run": (params: any) => {
+        const address = `t${++next}`;
+        const record = terminalRecord(address, params.labels, { argv: params.argv, cwd: params.cwd });
+        terminals.set(address, record);
+        const dir = params.env.PHI_WORKER;
+        const request = parseRequest(fs.readFileSync(artifact(dir, "request.json"), "utf8"));
+        setTimeout(() => {
+          const outcome = behave(params.env, params.argv);
+          if (outcome === "hang") return;
+          if (outcome !== "exit") fs.writeFileSync(artifact(dir, "result.json"), JSON.stringify({ id: request.id, timestamp: "now", result: "ok", ...outcome }));
+          record.state = "finished";
+          record.exit_code = 0;
+        }, 50);
+        return record;
+      },
+      "terminal.get": ({ terminal }: any) => terminals.get(terminal),
+      "terminal.kill": ({ terminal }: any) => { terminals.get(terminal).state = "finished"; return terminals.get(terminal); },
+      "terminal.list": () => ({ terminals: [...terminals.values()], machines: [], hidden_finished: 0 }),
+    },
+  };
+}
+
+function parentSession(dir: string) {
+  const session = SessionManager.create(dir, `${dir}/sessions`);
+  session.appendMessage({ role: "user", content: "please", timestamp: 1 });
+  session.appendMessage({ role: "assistant", content: [{ type: "toolCall", id: "call-1", name: "do", arguments: { task: "Investigate x" } }], stopReason: "toolUse", api: "x", provider: "fx", model: "one", usage: {} as any, timestamp: 2 } as any);
+  return session;
+}
+
+async function withHc<T>(hc: FakeHc, action: () => Promise<T>): Promise<T> {
+  return withEnv({ HC_TERMINAL_ID: "t1", HC_TERMINAL_SOCKET: hc.socket, PI_NESTED: undefined, PHI_PI: "pi" }, action);
+}
+
+test("do forks the conversation before its call, runs a worker in hc and returns its result", async (t) => {
+  const dir = tempDir();
+  const fake = workerHc(() => ({ result: "x is fine", retrospective: "everything was ok" }));
+  const hc = await fakeHc(fake.handlers);
+  t.after(() => hc.close());
+  const pi = fakePi();
+  workerTools(pi.api);
+  const session = parentSession(dir);
+  const ctx = fakeContext({ cwd: dir, session });
+  const updates: string[] = [];
+  const result = await withHc(hc, async () => {
+    await pi.emit("tool_call", { toolName: "do", toolCallId: "call-1" }, ctx);
+    return pi.state.tools.get("do").execute("call-1", { task: "Investigate x" }, undefined, (update: any) => updates.push(update.content.map((c: any) => c.text).join("\n")), ctx);
+  });
+  assert.equal(result.structuredContent.state, "finished");
+  assert.equal(result.structuredContent.result, "x is fine");
+  assert.match(result.content[0].text, /Worker do-\w+\. Worker model: fx\/one; thinking: high\.\n\nx is fine\n\n---\n\nRetrospective:\neverything was ok/);
+  assert.ok(updates.some((text) => /Starting worker do-/.test(text)));
+
+  const run = hc.calls.find((call) => call.method === "terminal.run")!.params;
+  assert.equal(run.parent, "t1");
+  assert.equal(run.no_notify, true);
+  assert.equal(run.rm, true);
+  assert.equal(run.outlive_parent, false);
+  assert.equal(run.labels.phi, "worker");
+  assert.equal(run.env.PI_NESTED, "1");
+  const sessionFile = run.argv[run.argv.indexOf("--session") + 1];
+  assert.deepEqual(run.argv.slice(0, 1), ["pi"]);
+  assert.deepEqual(run.argv.slice(3, 9), ["--provider", "fx", "--model", "one", "--thinking", "high"]);
+  const request = parseRequest(fs.readFileSync(artifact(run.env.PHI_WORKER, "request.json"), "utf8"));
+  assert.equal(run.argv.at(-1), request.prompt, "the first prompt is Pi's initial message");
+  assert.match(request.prompt, /^Complete the worker task[\s\S]*Task:\n\nInvestigate x$/);
+  assert.deepEqual(request.tools, ["read", "bash", "do"]);
+
+  const child = SessionManager.open(sessionFile);
+  const messages = child.getBranch().filter((entry) => entry.type === "message");
+  assert.deepEqual(messages.map((entry: any) => entry.message.role), ["user"], "the calling assistant message is not inherited");
+  assert.equal(child.getHeader()?.parentSession, session.getSessionFile());
+  assert.equal(pi.state.entries.find((entry) => entry.customType === WORKER_ENTRY)?.data && (pi.state.entries[0].data as any).sessionFile, sessionFile);
+
+  // Resume reuses the stored session and model with a new request.
+  session.appendCustomEntry(WORKER_ENTRY, pi.state.entries[0].data);
+  const name = (pi.state.entries[0].data as any).name;
+  const resumed: any = await withHc(hc, () => pi.state.tools.get("do").execute("call-2", { task: "Also y", resume: name }, undefined, undefined, ctx));
+  assert.equal(resumed.structuredContent.worker, name);
+  const second = hc.calls.filter((call) => call.method === "terminal.run")[1].params;
+  assert.equal(second.argv[second.argv.indexOf("--session") + 1], sessionFile);
+  assert.match(second.argv.at(-1), /Continue your existing work/);
+});
+
+test("a worker that exits without a result fails with its last reply; cancellation ends its terminal", async (t) => {
+  const dir = tempDir();
+  const sessionFile = `${dir}/s.jsonl`;
+  fs.writeFileSync(sessionFile, "");
+  const exiting = workerHc(() => {
+    fs.appendFileSync(sessionFile, `${JSON.stringify({ type: "message", message: { role: "assistant", content: [{ type: "text", text: "partial work" }] } })}\n`);
+    return "exit";
+  });
+  const hc = await fakeHc(exiting.handlers);
+  t.after(() => hc.close());
+  const run = async (signal?: AbortSignal) => {
+    const artifactDir = tempDir("phi-worker-");
+    fs.writeFileSync(artifact(artifactDir, "request.json"), JSON.stringify({ id: "r", prompt: "p", tools: [], model: { provider: "fx", id: "one" }, thinkingLevel: "off", resultPolicy: "brief" }));
+    return runWorker({ hc: hcClient(hc.socket), parent: "t1", machine: localMachine, id: "r", name: "do-x", cwd: dir, sessionFile, args: [], env: {}, artifactDir, prompt: "p" }, { signal });
+  };
+  await assert.rejects(run(), /exited with code 0 before writing a result\.\nIts last reply:\npartial work/);
+
+  const hanging = workerHc(() => "hang");
+  Object.assign(hc.handlers, hanging.handlers);
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(new Error("stop")), 300);
+  await assert.rejects(run(controller.signal), /aborted/);
+  assert.ok(hc.calls.some((call) => call.method === "terminal.kill"), "the worker's terminal was ended");
+});
+
+test("worker tools refuse undeclared arguments and resume with rank", async () => {
+  const pi = fakePi();
+  workerTools(pi.api);
+  const tool = pi.state.tools.get("do");
+  assert.throws(() => tool.prepareArguments({ task: "x", rank: 1 }), /Configure \/delegate-models/);
+  assert.throws(() => tool.prepareArguments({ task: "x", folder: "y" }), /does not accept 'folder'/);
+  assert.equal(pi.state.tools.get("microdo").parameters.properties.task.maxLength, 40);
+  assert.equal(pi.state.tools.get("do").exposure, "model-only");
+});
