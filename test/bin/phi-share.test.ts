@@ -46,8 +46,9 @@ function setup(t: TestContext) {
   fs.writeFileSync(path.join(dir, "log"), "");
   fs.writeFileSync(path.join(dir, "sources"), MONITOR + MIC);
   fs.writeFileSync(path.join(dir, "machines.json"), machines([
-    { name: "laptop", target: "claude@localhost" }, { name: "pc", target: "claude@pc" },
-    { name: "wsl", target: "wsl", via: "wsl.exe -d Ubuntu -e sh -c" }]));
+    // An SSH machine last: hc's JSON has no newline after the final entry.
+    { name: "laptop", target: "claude@localhost" }, { name: "wsl", target: "wsl", via: "wsl.exe -d Ubuntu -e sh -c" },
+    { name: "pc", target: "claude@pc" }]));
   const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: dir, FAKE: dir, TMPDIR: dir, XDG_STATE_HOME: path.join(dir, "state"),
     XDG_CONFIG_HOME: path.join(dir, "config"), PHI_SHARE_POLL: "1" };
   const children: Array<ReturnType<typeof spawn>> = [];

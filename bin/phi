@@ -38,7 +38,7 @@ machines() {
 	local json
 	json=$("$hc_cmd" machine ls --json) || return 1
 	printf '%s' "$json" | tr -d '\n' | sed 's/^.*"machines":\[//; s/\]}[[:space:]]*$//; s/},{/}\n{/g' |
-		while IFS= read -r object; do
+		while IFS= read -r object || [ -n "$object" ]; do
 			local name target
 			[[ $object == *'"via":false'* ]] || continue
 			name=$(printf '%s' "$object" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p')
