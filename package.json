@@ -13,8 +13,32 @@
     "check": "tsc --noEmit -p tsconfig.json",
     "test": "node scripts/test.mjs"
   },
+  "bin": {
+    "phi": "./bin/phi",
+    "pi-sound": "./bin/pi-sound",
+    "pi-usage": "./bin/pi-usage",
+    "herdr-dictate": "./bin/herdr-dictate"
+  },
+  "exports": {
+    "./sound": "./extensions/sound/index.ts",
+    "./sound/cli": "./extensions/sound/cli.ts",
+    "./sound/extension": "./extensions/sound/extension.ts"
+  },
   "pi": {
-    "extensions": [],
+    "extensions": [
+      "./extensions/orchestration/index.ts",
+      "./extensions/ask/index.ts",
+      "./extensions/safety/index.ts",
+      "./extensions/py/index.ts",
+      "./extensions/session/index.ts",
+      "./extensions/ui/index.ts",
+      "./extensions/git/index.ts",
+      "./extensions/context/index.ts",
+      "./extensions/workboard/index.ts",
+      "./extensions/document-flow-review/index.ts",
+      "./extensions/browser/extension.ts",
+      "./extensions/sound/extension.ts"
+    ],
     "skills": ["./skills"]
   },
   "dependencies": {

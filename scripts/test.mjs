@@ -1,5 +1,6 @@
 // Run tests in a disposable home, without the caller's hc, Herdr or Pi session state.
 // Usage: node scripts/test.mjs [path/to/x.test.ts ...]   (no arguments: every test/**/*.test.ts)
+// Files run one at a time: the real-browser tests time out when several browsers start at once.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,7 +19,7 @@ const home = mkdtempSync(join(tmpdir(), "phi-test-"));
 const env = { ...process.env, HOME: home, PI_CODING_AGENT_DIR: join(home, ".pi", "agent"), XDG_RUNTIME_DIR: home };
 for (const name of Object.keys(env)) if (/^(HC_|HERDR_|PI_ORCHESTRATION_|PI_SESSION_|PHI_)/.test(name) || name === "PI_NESTED") delete env[name];
 try {
-  const result = spawnSync(process.execPath, ["--test", "--test-timeout=20000", ...files], { stdio: "inherit", env, cwd: root, timeout: 600_000 });
+  const result = spawnSync(process.execPath, ["--test", "--test-concurrency=1", "--test-timeout=20000", ...files], { stdio: "inherit", env, cwd: root, timeout: 1_200_000 });
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
 } finally {
