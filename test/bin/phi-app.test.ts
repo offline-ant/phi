@@ -27,11 +27,11 @@ test("install-app copies the layout and mods from the checkout and checks each m
   const { dir, run } = setup(t);
   const result = run(["install-app"]);
   assert.equal(result.status, 0, result.stderr);
-  for (const file of ["layouts/phi.json", "mods/phi-tabs/main.js", "mods/phi-pane/dictation.js", "mods/phi-usage/main.js"]) {
+  for (const file of ["layouts/phi.json", "mods/phi-tabs/main.js", "mods/phi-pane/dictation.js", "mods/phi-usage/main.js", "mods/phi-spaces/main.js", "mods/phi-chrome/main.js"]) {
     assert.ok(fs.existsSync(path.join(dir, "herdr-app", file)), file);
   }
   const checks = fs.readFileSync(path.join(dir, "herdr-app.log"), "utf8").trim().split("\n");
-  assert.deepEqual(checks, ["phi-tabs", "phi-pane", "phi-usage"].map((mod) => `check ${path.join(dir, "herdr-app/mods", mod)}`));
+  assert.deepEqual(checks, ["phi-tabs", "phi-pane", "phi-usage", "phi-spaces", "phi-chrome"].map((mod) => `check ${path.join(dir, "herdr-app/mods", mod)}`));
   assert.equal(fs.readFileSync(path.join(dir, "config/phi/source"), "utf8").trim(), fs.realpathSync(root));
 });
 

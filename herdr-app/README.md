@@ -1,11 +1,14 @@
 # Herdr app layout and mods
 
 A layout and mods for the [Herdr app](https://herdr.dev) (the desktop window, `herdr-app`),
-made from its shipped `main` layout and `tabs` and `pane` mods (Herdr app 0.1.18).
+made from its shipped `main` layout and `tabs` and `pane` mods (Herdr app 0.1.18) and its
+`spaces` and `workspace-chrome` mods (0.1.20).
 
 | Path | What it is |
 |---|---|
-| `layouts/phi.json` | Herdr's `main` layout with `phi-tabs` as the tab bar and `phi-pane` as the pane header |
+| `layouts/phi.json` | Herdr's `main` layout with `phi-tabs` as the tab bar, `phi-pane` as the pane header, `phi-spaces` as the spaces list and `phi-chrome` as the sidebar's top bar and footer |
+| `mods/phi-spaces/` | Herdr's `spaces` list without the "Spaces +" header and this computer's group while another machine is known ([below](#this-computers-spaces)) |
+| `mods/phi-chrome/` | Herdr's `workspace-chrome` with a monitor button before the sidebar toggle that shows or hides them |
 | `mods/phi-tabs/` | Herdr's `tabs` mod with two changes: **+** starts `pi` in the shown space (right-click **+** opens Herdr's new menu: terminal, other agents, worktrees), and a usage chip (Claude and Codex icons with each account's highest window share) after the Files/Changes buttons |
 | `mods/phi-usage/` | The popup the chip opens: per account and window a bar, share used and time to reset, plus ↻ |
 | `mods/phi-pane/` | Herdr's `pane` header with a 🎤 button that dictates into that pane ([below](#dictation)) |
@@ -24,6 +27,14 @@ computer). `pi-usage` reads the stored Claude Code, Codex and Pi logins on that 
 never refreshes them. With pi-claude-agent's `accounts.json`, each configured Claude account is
 its own entry (`claude <id>`), shown as the Claude icon followed by the ID. Shares of 75% and
 90% turn the working and blocked colors.
+
+## This computer's spaces
+
+With agents on other machines, the spaces list starts with those machines' groups: the
+"Spaces +" header and the This computer group are hidden. The monitor button in the sidebar's
+top bar (next to search) shows them again and stays lit while they are; the choice is kept in
+the app's shared storage (`phi.spaces.local`). While the shown space is on this computer, its
+group is shown regardless. With no other machine known, the list is Herdr's.
 
 ## Dictation
 
@@ -53,10 +64,12 @@ The agents' machines need `pi-sound`, `herdr-dictate` and `pi-usage` on their `P
 Herdr never updates copies. After a Herdr app update, diff its shipped
 `~/.config/herdr-app/mods/tabs/main.js` against the 0.1.18 version and carry the changes into
 `mods/phi-tabs/main.js` (its header lists phi's changes); likewise `mods/pane/main.js` and
-`mods/phi-pane/main.js`, and `layouts/main.json` and `layouts/phi.json`.
+`mods/phi-pane/main.js`, `mods/spaces/main.js` and `mods/phi-spaces/main.js`,
+`mods/workspace-chrome/main.js` and `mods/phi-chrome/main.js` (0.1.20 for these two), and
+`layouts/main.json` and `layouts/phi.json`.
 
 ## License
 
-`mods/phi-tabs/` (except `usage.js`), `mods/phi-pane/` (except `dictation.js` and `mic.svg`)
-and `layouts/phi.json` are modified copies of Herdr app files under the
+`mods/phi-tabs/` (except `usage.js`), `mods/phi-pane/` (except `dictation.js` and `mic.svg`),
+`mods/phi-spaces/`, `mods/phi-chrome/` and `layouts/phi.json` are modified copies of Herdr app files under the
 [Apache License 2.0](LICENSE); the rest is phi's MIT.
