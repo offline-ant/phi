@@ -4,10 +4,12 @@ import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { FORK_EVENT, type ForkRequest, type ForkResult } from "../../lib/events.ts";
 import { hcTerminals, type Hc } from "../../lib/hc.ts";
+import { REMOTE_ENV } from "../../lib/remote.ts";
 import { localMachine } from "./machine.ts";
 import { modelCliArgs } from "./models.ts";
 import { NESTING_ENV } from "./protocol.ts";
 import { requireHc } from "./place.ts";
+import { childRemoteLocation, formatRemoteLocation } from "./remote-session.ts";
 import { piCommand, startTerminal } from "./runner.ts";
 import { childSessionDir, FORK_SESSION_ENTRY, forkEntries, lastSettledEntryId, prepareSession, WORKER_SESSION_ENTRY } from "./session.ts";
 import { validateName } from "./panels.ts";
@@ -72,7 +74,9 @@ export async function forkHere(pi: ExtensionAPI, ctx: ExtensionContext, input: F
   const { hc, terminal: parent } = requireHc();
   const parentSession = ctx.sessionManager.getSessionFile();
   if (!parentSession) throw new Error("This session is not persisted; cannot fork.");
-  const cwd = await localMachine.directory(input.folder, ctx.cwd, signal);
+  // A fork inherits this session's SSH target; its folder is a path there.
+  const remote = await childRemoteLocation(input.folder, signal);
+  const cwd = remote ? ctx.cwd : await localMachine.directory(input.folder, ctx.cwd, signal);
   const name = await forkName(hc, input.name, forkNameBase(pi.getSessionName(), ctx.cwd));
   const prepared = prepareSession({
     cwd, sessionDir: await childSessionDir(localMachine, cwd, ctx, signal), parentSession,
@@ -88,6 +92,7 @@ export async function forkHere(pi: ExtensionAPI, ctx: ExtensionContext, input: F
     env: {
       ...process.env[NESTING_ENV] ? { [NESTING_ENV]: process.env[NESTING_ENV] } : {},
       ...process.env.PI_CODING_AGENT_DIR ? { PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR } : {},
+      ...remote && { [REMOTE_ENV]: formatRemoteLocation(remote) },
     },
   });
   return { name, terminal, sessionFile: prepared.sessionFile };

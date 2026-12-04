@@ -6,7 +6,7 @@ import { endOwnedTerminals } from "./runner.ts";
 
 /** Extension status key frontends read; its text is "waiting" while set. */
 export const WAITING_STATUS_KEY = "orchestration-waiting";
-const WAITING_TOOLS = new Set(["do", "microdo", "delegate", "fresh_look", "wait"]);
+const WAITING_TOOLS = new Set(["do", "microdo", "delegate", "wait"]);
 
 /** True when tools run and every running leaf (a call with no running child) is a waiting tool. */
 export function onlyWaiting(running: ReadonlyMap<string, { name: string; parent?: string }>): boolean {

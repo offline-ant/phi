@@ -5,7 +5,8 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import type { TSchemaOptions } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import bashExtension, { type bashToolDefinition } from "../../../extensions/safety/bash.ts";
+import bashExtension from "../../../extensions/safety/bash.ts";
+import type { bashToolDefinition } from "../../../lib/bash-tool.ts";
 
 type BashTool = ReturnType<typeof bashToolDefinition>;
 type ToolContext = Parameters<BashTool["execute"]>[4];

@@ -21,6 +21,7 @@ import { Container, Spacer, Text, type Component } from "@earendil-works/pi-tui"
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { execSync, spawnSync } from "node:child_process";
+import { remoteSpec } from "../../lib/remote.ts";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -295,6 +296,9 @@ function collectLintWarnings(
 // ---------------------------------------------------------------------------
 
 export default function (pi: ExtensionAPI) {
+  // Local linters cannot see files on a PI_REMOTE target; its edit and write tools run over SSH
+  // (orchestration/remote.ts).
+  if (remoteSpec()) return;
   const hasTy = commandExists("ty");
   const hasShellcheck = commandExists("shellcheck");
   const cwd = process.cwd();

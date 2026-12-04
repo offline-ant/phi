@@ -76,7 +76,7 @@ export function fakePi() {
     entries: [] as Array<{ customType: string; data: unknown }>,
     sentUserMessages: [] as Array<{ text: string; options: unknown }>,
     active: ["read", "bash", "do"] as string[],
-    all: ["read", "bash", "do", "microdo", "delegate", "fresh_look"],
+    all: ["read", "bash", "do", "microdo", "delegate"],
     model: undefined as unknown,
     thinking: "high",
   };

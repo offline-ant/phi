@@ -6,6 +6,7 @@ import panelTools from "../../extensions/orchestration/panels.ts";
 import waitTool from "../../extensions/orchestration/wait.ts";
 import { PROMPT_INTEGRATION } from "../../extensions/orchestration/panel-output.ts";
 import { fakeContext, fakeHc, fakePi, FakeHcError, tempDir, terminalRecord, withEnv } from "./fakes.ts";
+import { installSshStub, setSessionRemote } from "./ssh-stub.ts";
 
 /** hc fakes that run each terminal's argv as a local process, typing into its stdin. */
 function processHc() {
@@ -82,6 +83,33 @@ test("panels run a marked shell: send returns a command's output and status, wai
     await tool("panel-close", { name: "sh" });
     assert.equal(fs.existsSync(log), false, "the capture log is removed");
     await assert.rejects(tool("panel-read", { name: "sh" }), /No panel named 'sh'/);
+  });
+});
+
+test("a remote session's panel runs its command on the SSH host, in a remote folder; the capture stays local", { timeout: 20_000 }, async (t) => {
+  const stub = installSshStub(t);
+  const project = `${stub.home}/proj`;
+  fs.mkdirSync(`${project}/sub`, { recursive: true });
+  setSessionRemote(t, `box:${project}`);
+  const fake = processHc();
+  const hc = await fakeHc(fake.handlers);
+  t.after(() => hc.close());
+  const pi = fakePi();
+  panelTools(pi.api);
+  waitTool(pi.api);
+  const local = tempDir();
+  const ctx = fakeContext({ cwd: local });
+  const tool = (name: string, params: unknown) => pi.state.tools.get(name).execute("id", params, undefined, undefined, ctx);
+  await withEnv({ HC_TERMINAL_ID: "t1", HC_TERMINAL_SOCKET: hc.socket }, async () => {
+    const started = await tool("panel-start", { name: "rem", command: "pwd", folder: "sub" });
+    assert.deepEqual([started.structuredContent.cwd, started.structuredContent.remote], [`${project}/sub`, `box:${project}/sub/`]);
+    const run = hc.calls.find((call) => call.method === "terminal.run")!.params;
+    assert.equal(run.cwd, local, "the local terminal starts in this session's directory");
+    assert.equal((await tool("wait", { panel: "rem", timeoutSeconds: 10 })).structuredContent.state, "exited");
+    const read = await tool("panel-read", { name: "rem" });
+    assert.match(read.structuredContent.output, new RegExp(`${project}/sub`));
+    assert.ok(stub.scripts().some(({ destination, script }) => destination === "box" && script.includes("exec bash -l -c 'pwd'")));
+    await tool("panel-close", { name: "rem" });
   });
 });
 

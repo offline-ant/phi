@@ -102,7 +102,7 @@ export function createModelLadder(pi: ExtensionAPI, changed: (ladder: ModelLadde
   function report(ctx: ExtensionContext): void {
     notify(pi, ctx, "phi:delegate-models", lastError ?? (ladder
       ? `Worker model ranks: ${formatLadder(ladder)}. Omit rank to inherit the caller's model. Saved in ${file}.`
-      : "Ranked workers disabled: do, delegate and fresh_look have no rank parameter."));
+      : "Ranked workers disabled: do and delegate have no rank parameter."));
   }
 
   async function pick(ctx: ExtensionCommandContext): Promise<ModelLadder | null | undefined> {
@@ -183,7 +183,7 @@ export function createCodemodeToggle(pi: ExtensionAPI, changed: (enabled: boolea
   }
 
   pi.registerCommand("codemode-delegate", {
-    description: "Toggle whether codemode scripts may call do, microdo, delegate and fresh_look, or set on/off/status (saved globally; off by default)",
+    description: "Toggle whether codemode scripts may call do, microdo and delegate, or set on/off/status (saved globally; off by default)",
     getArgumentCompletions: (prefix) => ["on", "off", "status"].filter((value) => value.startsWith(prefix)).map((value) => ({ value, label: value })),
     async handler(args, ctx) {
       refresh(ctx);

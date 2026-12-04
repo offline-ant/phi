@@ -42,6 +42,7 @@ import {
   realpathSync,
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
+import { remoteSpec } from "../../lib/remote.ts";
 
 const AGENTS_D_SECTION = "agents_d";
 
@@ -277,6 +278,8 @@ function currentSection(ctx: ExtensionContext): string | null | undefined {
 
 export default function (pi: ExtensionAPI) {
   pi.on("before_agent_start", async (event, ctx) => {
+    // Under PI_REMOTE the remote AGENTS.d loads instead (orchestration/remote-context.ts).
+    if (remoteSpec()) return;
     const result = buildAgentsDContext(ctx.cwd);
     if (!result) {
       return; // no AGENTS.d/ directory

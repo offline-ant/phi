@@ -3,6 +3,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { truncateTail, type AgentToolUpdateCallback } from "@earendil-works/pi-coding-agent";
 import { hcKill, hcTerminal, type Hc, type HcTerminal } from "../../lib/hc.ts";
+import { REMOTE_ENV } from "../../lib/remote.ts";
 import type { Machine } from "./machine.ts";
 import { artifact, formatResult, formatRetryTime, parseResult, parseStatus, WORKER_ENV, type WorkerResult } from "./protocol.ts";
 import { lastAssistantText } from "./session.ts";
@@ -220,9 +221,9 @@ export async function runWorkerResult(run: WorkerRun, options: Parameters<typeof
   return result;
 }
 
-/** A human-readable way to reopen a stopped worker's conversation. */
-export function resumeCommand(sessionFile: string, on?: string): string {
+/** A human-readable way to reopen a stopped worker's conversation, with its SSH target if it had one. */
+export function resumeCommand(sessionFile: string, on?: string, remote?: string): string {
   const quote = (value: string): string => `'${value.replaceAll("'", `'"'"'`)}'`;
-  return `hc run --bg${on ? ` --on ${on}` : ""} -- pi --session ${quote(sessionFile)}`;
+  return `hc run --bg${on ? ` --on ${on}` : ""} -- ${remote ? `env ${quote(`${REMOTE_ENV}=${remote}`)} ` : ""}pi --session ${quote(sessionFile)}`;
 }
 

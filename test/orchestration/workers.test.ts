@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { test } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -6,8 +7,10 @@ import workerTools, { WORKER_ENTRY } from "../../extensions/orchestration/worker
 import { artifact, parseRequest, type WorkerResult } from "../../extensions/orchestration/protocol.ts";
 import { runWorker } from "../../extensions/orchestration/runner.ts";
 import { localMachine } from "../../extensions/orchestration/machine.ts";
+import { forkHere } from "../../extensions/orchestration/fork.ts";
 import { hcClient } from "../../lib/hc.ts";
 import { fakeContext, fakeHc, fakePi, tempDir, terminalRecord, withEnv, type FakeHc } from "./fakes.ts";
+import { installSshStub, setSessionRemote } from "./ssh-stub.ts";
 
 /** hc fakes where each started terminal is a worker that answers through `behave`. */
 function workerHc(behave: (env: Record<string, string>, argv: string[]) => Partial<WorkerResult> | "exit" | "hang") {
@@ -97,6 +100,55 @@ test("do forks the conversation before its call, runs a worker in hc and returns
   const second = hc.calls.filter((call) => call.method === "terminal.run")[1].params;
   assert.equal(second.argv[second.argv.indexOf("--session") + 1], sessionFile);
   assert.match(second.argv.at(-1), /Continue your existing work/);
+});
+
+test("workers and forks here inherit this session's SSH target with remote folders; workers on hc machines do not", { timeout: 20_000 }, async (t) => {
+  const stub = installSshStub(t);
+  const project = `${stub.home}/proj`;
+  fs.mkdirSync(`${project}/sub`, { recursive: true });
+  setSessionRemote(t, `box:${project}`);
+  const dir = tempDir();
+  const fake = workerHc(() => ({ result: "ok" }));
+  const hc = await fakeHc({
+    ...fake.handlers,
+    "machine.list": () => ({ machines: [{ name: "vps", state: "connected" }] }),
+    // The hc machine is this one: its sh scripts run here.
+    "machine.exec": ({ argv, input }: any) => {
+      const result = spawnSync(argv[0], argv.slice(1), { input: input === undefined ? undefined : Buffer.from(input, "base64") });
+      return { code: result.status, stdout: result.stdout.toString("base64"), stderr: result.stderr.toString("base64"), timed_out: false };
+    },
+  });
+  t.after(() => hc.close());
+  const pi = fakePi();
+  workerTools(pi.api);
+  const ctx = fakeContext({ cwd: dir, session: parentSession(dir) });
+  const call = (tool: string, id: string, params: Record<string, unknown>): Promise<any> => withHc(hc, async () => {
+    await pi.emit("tool_call", { toolName: tool, toolCallId: id }, ctx);
+    return pi.state.tools.get(tool).execute(id, params, undefined, undefined, ctx);
+  });
+  const runs = () => hc.calls.filter((entry) => entry.method === "terminal.run").map((entry) => entry.params);
+
+  const done = await call("do", "call-1", { task: "Investigate x" });
+  assert.equal(runs()[0].env.PI_REMOTE, `box:${project}/`);
+  assert.equal(runs()[0].cwd, dir, "the worker's Pi stays in this session's local directory");
+  assert.equal(done.structuredContent.remote, `box:${project}/`);
+  assert.match(done.content[0].text, new RegExp(`Tools run on box:${project}/ over SSH`));
+  assert.equal(done.details.sessionCommand, `hc run --bg -- env 'PI_REMOTE=box:${project}/' pi --session '${done.details.sessionFile}'`);
+
+  await call("delegate", "call-2", { task: "Standalone", folder: "sub" });
+  assert.equal(runs()[1].env.PI_REMOTE, `box:${project}/sub/`, "a folder is a path on the SSH host");
+
+  const elsewhere = await call("delegate", "call-3", { task: "There", on: "vps" });
+  assert.equal(runs()[2].on, "vps");
+  assert.equal(runs()[2].env.PI_REMOTE, undefined);
+  assert.equal(elsewhere.structuredContent.remote, undefined);
+
+  const fork = await withHc(hc, async () => {
+    Object.assign(hc.handlers, { "terminal.run": (params: any) => terminalRecord("t9", params.labels) });
+    return forkHere(pi.api, ctx, { folder: "sub" }, null);
+  });
+  assert.equal(fork.terminal, "t9");
+  assert.deepEqual([runs()[3].labels.phi, runs()[3].cwd, runs()[3].env.PI_REMOTE], ["fork", dir, `box:${project}/sub/`]);
 });
 
 test("a worker that exits without a result fails with its last reply; cancellation ends its terminal", async (t) => {

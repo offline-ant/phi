@@ -1,31 +1,11 @@
 // Core `bash` whose omitted timeout is 900 seconds instead of none.
-import { createBashToolDefinition, getAgentDir, SettingsManager, type BashToolOptions, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-
-export const DEFAULT_TIMEOUT_SECONDS = 900;
-
-export function bashToolDefinition(cwd: string, options?: BashToolOptions): ReturnType<typeof createBashToolDefinition> {
-  const base = createBashToolDefinition(cwd, options);
-  const timeout = {
-    ...base.parameters.properties.timeout,
-    description: `Timeout in seconds. Optional; defaults to ${DEFAULT_TIMEOUT_SECONDS} (15 minutes).`,
-  };
-  return {
-    ...base,
-    description: `${base.description} Usually omit \`timeout\`; it defaults to ${DEFAULT_TIMEOUT_SECONDS} seconds (15 minutes). Set it explicitly when a command needs a different limit.`,
-    parameters: {
-      ...base.parameters,
-      properties: {
-        ...base.parameters.properties,
-        timeout,
-      },
-    },
-    execute(toolCallId, params, signal, onUpdate, ctx) {
-      return base.execute(toolCallId, { ...params, timeout: params.timeout ?? DEFAULT_TIMEOUT_SECONDS }, signal, onUpdate, ctx);
-    },
-  };
-}
+import { getAgentDir, SettingsManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { bashToolDefinition } from "../../lib/bash-tool.ts";
+import { remoteSpec } from "../../lib/remote.ts";
 
 export default function bashExtension(pi: ExtensionAPI): void {
+  // Under PI_REMOTE, bash runs over SSH (orchestration/remote.ts).
+  if (remoteSpec()) return;
   pi.registerTool({
     ...bashToolDefinition(process.cwd()),
     execute(toolCallId, params, signal, onUpdate, ctx) {

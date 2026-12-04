@@ -7,10 +7,10 @@ export const WORKER_ENV = "PHI_WORKER";
 export const NESTING_ENV = "PI_NESTED";
 export const MAX_NESTING_DEPTH = 4;
 
-export const WORKER_TOOLS = ["do", "microdo", "delegate", "fresh_look"] as const;
+export const WORKER_TOOLS = ["do", "microdo", "delegate"] as const;
 export type WorkerTool = (typeof WORKER_TOOLS)[number];
-/** What a worker starts from: the parent's conversation, the project's instructions, or nothing. */
-export const WORKER_CONTEXT = { do: "inherit", microdo: "inherit", delegate: "project", fresh_look: "clean" } as const satisfies Record<WorkerTool, string>;
+/** What a worker starts from: the parent's conversation or the project's instructions. */
+export const WORKER_CONTEXT = { do: "inherit", microdo: "inherit", delegate: "project" } as const satisfies Record<WorkerTool, string>;
 
 export type ThinkingLevel = NonNullable<ExtensionContext["thinkingLevel"]>;
 const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];

@@ -17,7 +17,7 @@ function tests(dir) {
 const files = process.argv.length > 2 ? process.argv.slice(2).map((file) => resolve(file)) : tests(join(root, "test"));
 const home = mkdtempSync(join(tmpdir(), "phi-test-"));
 const env = { ...process.env, HOME: home, PI_CODING_AGENT_DIR: join(home, ".pi", "agent"), XDG_RUNTIME_DIR: home };
-for (const name of Object.keys(env)) if (/^(HC_|HERDR_|PI_ORCHESTRATION_|PI_SESSION_|PHI_)/.test(name) || name === "PI_NESTED") delete env[name];
+for (const name of Object.keys(env)) if (/^(HC_|HERDR_|PI_ORCHESTRATION_|PI_SESSION_|PHI_)/.test(name) || name === "PI_NESTED" || name === "PI_REMOTE") delete env[name];
 try {
   const result = spawnSync(process.execPath, ["--test", "--test-concurrency=1", "--test-timeout=20000", ...files], { stdio: "inherit", env, cwd: root, timeout: 1_200_000 });
   if (result.error) throw result.error;

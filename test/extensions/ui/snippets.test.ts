@@ -8,7 +8,7 @@ import {
 
 test("review snippets request ranked models when configured and use the intended worker tools", () => {
   for (const text of [DELEGATE_REVIEW_SUFFIX, DELEGATE_PROGRESS_SNIPPET, ENRICH_SNIPPET, SUPERVISE_SNIPPET]) {
-    assert.doesNotMatch(text, /context\s*[:=]|fresh_look|retrospective/i);
+    assert.doesNotMatch(text, /context\s*[:=]|retrospective/i);
   }
   assert.match(DELEGATE_REVIEW_SUFFIX, /^Use delegate/);
   for (const text of [DELEGATE_REVIEW_SUFFIX, DELEGATE_PROGRESS_SNIPPET, ENRICH_SNIPPET]) {
@@ -31,5 +31,5 @@ test("workflow plan reviews use do with optional model rank", () => {
   const workflow = readFileSync(new URL("../../../extensions/workboard/workflow-template.md", import.meta.url), "utf8");
   assert.match(workflow, /review it with `do`\s+\(request a different model with `rank` if configured\)/);
   assert.match(workflow, /Prefer `do`/);
-  assert.doesNotMatch(workflow, /context\s*[:=]|fresh_look|clean-context/);
+  assert.doesNotMatch(workflow, /context\s*[:=]|clean-context/);
 });

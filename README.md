@@ -8,7 +8,7 @@ speaker and notifications to every machine its hc core reaches.
 
 | Area | What it gives | Docs |
 |---|---|---|
-| Orchestration | `do`, `microdo`, `delegate`, `fresh_look` workers; shell panels; `wait`; `/fork-here`; `/orchestration` | [docs/orchestration.md](docs/orchestration.md) |
+| Orchestration | `do`, `microdo`, `delegate` workers; shell panels; `wait`; `/fork-here`; `/orchestration` | [docs/orchestration.md](docs/orchestration.md) |
 | Extensions | `ask`, bash and lint safety, `py`, `/tools`, prompt history, self-compact, snippets, `/git-commit`, `/worktree`, `AGENTS.d`, `/init-agents-md`, workboard and `/ugo`, document-flow review | [docs/extensions.md](docs/extensions.md) |
 | Browser | `browser`, `web_fetch`, `web_search`, `web_read` on Chromium or Firefox, shared named tabs, snapshots | [docs/browser.md](docs/browser.md) |
 | Sound | dictation, `/speak` and the `speak` tool, `pi-sound` | [docs/sound.md](docs/sound.md) |

@@ -8,6 +8,8 @@ import { hcKill, hcRemove, hcTerminal, hcTerminals, isHcError, type Hc, type HcT
 import { localMachine, machineFor, remoteMachine, type Machine } from "./machine.ts";
 import { capturedArgv, commandOutput, GDB_COMMAND, logSize, outputSince, PROMPT_INTEGRATION, promptReporting, promptWarning, scanOutput, type Log } from "./panel-output.ts";
 import { requireHc } from "./place.ts";
+import { childRemoteLocation, formatRemoteLocation } from "./remote-session.ts";
+import { remoteTerminalArgv, shellQuote } from "./ssh.ts";
 import { renderCall } from "./render.ts";
 import { ownTerminal, releaseTerminal, startTerminal } from "./runner.ts";
 
@@ -123,14 +125,14 @@ export default function panelTools(pi: ExtensionAPI, commandGraceMs = COMMAND_GR
       + "The panel ends when this Pi quits. After its command exits, its output stays readable and its name reserved until panel-close, but it accepts no more input. "
       + `To run several commands in sequence, start an interactive shell that reports its prompt with OSC 133 marks (\`fish\` 4+, or \`bash --rcfile ${PROMPT_INTEGRATION.bash} -i\`) and send each command with panel-send, which then returns its output and exit status; wait also works. `
       + `For gdb, start \`${GDB_COMMAND} …\` so it reports its prompt the same way. `
-      + "Use built-in bash for ordinary foreground commands. Use wait, never sleep, to react when its output, shell prompt, or exit is ready. With `on`, it runs on that hc machine and `folder` is a path there. Returns the panel name.",
+      + "Use built-in bash for ordinary foreground commands. Use wait, never sleep, to react when its output, shell prompt, or exit is ready. With `on`, it runs on that hc machine and `folder` is a path there. Without `on`, when this session's tools run on an SSH host, the command runs there through `ssh -t` and `folder` is a path there. Returns the panel name.",
     parameters: Type.Object({
       name: nameSchema,
       command: Type.String({ minLength: 1 }),
       folder: Type.Optional(Type.String({ description: "Working directory (default: the current one; with on, that path there if it exists, else home)." })),
       on: Type.Optional(Type.String({ minLength: 1, description: "hc machine to run it on (hc machine ls). Default: this machine." })),
     }),
-    outputSchema: Type.Object({ ...panelFields, cwd: Type.String(), on: Type.Optional(Type.String()) }),
+    outputSchema: Type.Object({ ...panelFields, cwd: Type.String(), on: Type.Optional(Type.String()), remote: Type.Optional(Type.String({ description: "SSH target the command runs on." })) }),
     renderCall: (args) => renderCall("panel-start", args as Record<string, unknown>),
     async execute(_id, params, signal, _onUpdate, ctx) {
       const { hc, terminal } = requireHc();
@@ -138,14 +140,18 @@ export default function panelTools(pi: ExtensionAPI, commandGraceMs = COMMAND_GR
       return withNameOperation(name, async () => {
         if (await findPanel(hc, name, signal)) throw new Error(`Panel '${name}' already exists. Close it before reusing its name.`);
         const machine = await machineFor(hc, params.on, signal);
-        const cwd = await machine.directory(params.folder, ctx.cwd, signal);
+        // A panel here follows this session's SSH target: the capture stays local, the command runs there.
+        const remote = machine.on === undefined ? await childRemoteLocation(params.folder, signal) : undefined;
+        const localCwd = remote ? ctx.cwd : await machine.directory(params.folder, ctx.cwd, signal);
+        const command = remote ? `exec ${remoteTerminalArgv(remote.destination, remote.cwd, params.command).map(shellQuote).join(" ")}` : params.command;
+        const cwd = remote?.cwd ?? localCwd;
         const dir = await machine.tempDir("phi-panel-", signal);
         const log = `${dir}/output.log`;
         let address: string;
         try {
           address = await startTerminal({
-            hc, parent: terminal, machine, kind: "panel", name, cwd, outlive: false, rm: false,
-            argv: capturedArgv(log, params.command), extraLabels: { "phi.log": log, "phi.cursor": "0", "phi.input": "" },
+            hc, parent: terminal, machine, kind: "panel", name, cwd: localCwd, outlive: false, rm: false,
+            argv: capturedArgv(log, command), extraLabels: { "phi.log": log, "phi.cursor": "0", "phi.input": "" },
           });
         } catch (error) {
           await machine.remove(dir).catch(() => undefined);
@@ -154,8 +160,8 @@ export default function panelTools(pi: ExtensionAPI, commandGraceMs = COMMAND_GR
         ownTerminal(hc, address);
         return {
           content: [{ type: "text", text: name }],
-          details: { name, terminal: address, cwd, on: machine.on, command: params.command },
-          structuredContent: { name, terminal: address, cwd, ...machine.on && { on: machine.on } },
+          details: { name, terminal: address, cwd, on: machine.on, remote: remote && formatRemoteLocation(remote), command: params.command },
+          structuredContent: { name, terminal: address, cwd, ...machine.on && { on: machine.on }, ...remote && { remote: formatRemoteLocation(remote) } },
         };
       });
     },

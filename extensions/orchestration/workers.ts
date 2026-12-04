@@ -1,12 +1,14 @@
-// do, microdo, delegate and fresh_look: one implementation, each worker a Pi in an hc terminal.
+// do, microdo and delegate: one implementation, each worker a Pi in an hc terminal.
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { hcTerminals } from "../../lib/hc.ts";
+import { REMOTE_ENV } from "../../lib/remote.ts";
 import { machineFor } from "./machine.ts";
 import { createCodemodeToggle, createModelLadder, formatLadder, lastRank, modelCliArgs, modelLabel, type ModelLadder } from "./models.ts";
 import { childEnvironment, requireHc } from "./place.ts";
 import { artifact, formatResult, makeWorkerId, SCOPE_RULE, WORKER_CONTEXT, WORKER_TOOLS, workerPrompt, type ThinkingLevel, type WorkerRequest, type WorkerResult, type WorkerTool } from "./protocol.ts";
+import { childRemoteLocation, formatRemoteLocation } from "./remote-session.ts";
 import { renderCall, renderWorkerResult } from "./render.ts";
 import { resumeCommand, runWorkerResult, WorkerResultError } from "./runner.ts";
 import { childSessionDir, prepareSession, preCallLeafId, workerEntries } from "./session.ts";
@@ -22,6 +24,8 @@ export interface WorkerRecord {
   cwd: string;
   /** hc machine; absent: this one. */
   on?: string;
+  /** PI_REMOTE of a worker on this machine: its tools run there over SSH. */
+  remote?: string;
   args: string[];
   model: { provider: string; id: string };
   thinkingLevel: ThinkingLevel;
@@ -29,8 +33,6 @@ export interface WorkerRecord {
 
 const CONTEXT_WARNING_ENTRY = "phi:worker-context-warning";
 const CONTEXT_WARNING_PERCENT = 90;
-/** Blank conversation and instructions; extensions stay, since they register providers. */
-const CLEAN_ARGS = ["--no-context-files", "--no-skills", "--no-prompt-templates", "--no-approve", "--system-prompt", "", "--append-system-prompt", ""];
 
 const onParam = Type.Optional(Type.String({ minLength: 1, description: "Run the worker on this hc machine (hc machine ls): its Pi, session and tools run there. Default: this machine." }));
 const doParams = Type.Object({
@@ -43,7 +45,7 @@ const microdoParams = Type.Object({
 }, { additionalProperties: false });
 const delegateParams = Type.Object({
   task: Type.String({ minLength: 1, description: "Complete brief: requirements, relevant context, and desired result." }),
-  folder: Type.Optional(Type.String({ description: "Working directory; defaults to the current one. A path on the worker's machine." })),
+  folder: Type.Optional(Type.String({ description: "Working directory; defaults to the current one. A path on the worker's machine, or on this session's SSH host when its tools run there." })),
   on: onParam,
 }, { additionalProperties: false });
 
@@ -54,6 +56,7 @@ const outputSchema = Type.Object({
   model: Type.Optional(Type.String()),
   thinking: Type.Optional(Type.String()),
   on: Type.Optional(Type.String()),
+  remote: Type.Optional(Type.String({ description: "SSH target its tools ran on." })),
   retrospective: Type.Optional(Type.String()),
   guidance: Type.Optional(Type.Array(Type.Object({ position: Type.Integer(), text: Type.String() }), { description: "What a human did in this worker." })),
 });
@@ -78,13 +81,8 @@ const GUIDANCE: Record<WorkerTool, { label: string; description: string; snippet
     description: "Assign a large standalone task using the target directory's project instructions, without this conversation. Give a complete brief. Rarely needed; prefer do.",
     snippet: "Assign a large standalone task with a complete brief (rare; prefer do)",
   },
-  fresh_look: {
-    label: "Fresh Look",
-    description: "Review a self-contained question without this conversation or discovered project/global instructions. Include everything needed in the task.",
-    snippet: "Review a self-contained question without conversation or project instructions",
-  },
 };
-const CONCURRENCY = "Batch independent do, microdo, delegate, and fresh_look calls; they run concurrently. Wait for results before dependent reads, edits, or checks. Workers share files, not each other's conversation.";
+const CONCURRENCY = "Batch independent do, microdo, and delegate calls; they run concurrently. Wait for results before dependent reads, edits, or checks. Workers share files, not each other's conversation.";
 
 export function findWorkerRecord(branch: readonly SessionEntry[], name: string): WorkerRecord | undefined {
   const entry = branch.findLast((candidate) => candidate.type === "custom" && candidate.customType === WORKER_ENTRY && (candidate.data as WorkerRecord)?.name === name);
@@ -97,6 +95,7 @@ function output(state: "finished" | "failed", result: WorkerResult, worker: Work
   return {
     state, result: result.result, worker: worker.name, model: modelLabel(worker.model), thinking: worker.thinkingLevel,
     ...worker.on && { on: worker.on },
+    ...worker.remote && { remote: worker.remote },
     ...result.retrospective !== undefined && { retrospective: result.retrospective },
     ...result.guidance?.length ? { guidance: result.guidance } : {},
   };
@@ -122,11 +121,7 @@ export default function workerTools(pi: ExtensionAPI): void {
   const restoreWarning = (ctx: ExtensionContext): void => {
     warned = ctx.sessionManager.getBranch().some((entry) => entry.type === "custom" && entry.customType === CONTEXT_WARNING_ENTRY);
   };
-  pi.on("session_start", async (_event, ctx) => {
-    restoreWarning(ctx);
-    // Optional: enable it in /tools.
-    pi.setActiveTools(pi.getActiveTools().filter((name) => name !== "fresh_look"));
-  });
+  pi.on("session_start", async (_event, ctx) => restoreWarning(ctx));
   pi.on("session_tree", async (_event, ctx) => restoreWarning(ctx));
 
   async function newWorker(tool: WorkerTool, toolCallId: string, params: Params, ctx: ExtensionContext, hc: ReturnType<typeof requireHc>["hc"], signal?: AbortSignal): Promise<WorkerRecord> {
@@ -135,7 +130,9 @@ export default function workerTools(pi: ExtensionAPI): void {
     const model = models.resolve(ctx, params.rank);
     const thinkingLevel = clampThinkingLevel(model, pi.getThinkingLevel()) as ThinkingLevel;
     const machine = await machineFor(hc, params.on, signal);
-    const cwd = await machine.directory(params.folder, ctx.cwd, signal);
+    // A worker here inherits this session's SSH target; its folder is a path there.
+    const remote = machine.on === undefined ? await childRemoteLocation(params.folder, signal) : undefined;
+    const cwd = remote ? ctx.cwd : await machine.directory(params.folder, ctx.cwd, signal);
     const sessionDir = await childSessionDir(machine, cwd, ctx, signal);
     const title = workerTitle(params.task);
     let prepared;
@@ -155,7 +152,8 @@ export default function workerTools(pi: ExtensionAPI): void {
     await machine.writeText(prepared.sessionFile, prepared.text, signal);
     return {
       name: `${tool}-${makeWorkerId()}`, tool, sessionFile: prepared.sessionFile, sessionId: prepared.sessionId, cwd, ...machine.on && { on: machine.on },
-      args: [...modelCliArgs(model, thinkingLevel), ...context === "clean" ? CLEAN_ARGS : []],
+      ...remote && { remote: formatRemoteLocation(remote) },
+      args: modelCliArgs(model, thinkingLevel),
       model: { provider: model.provider, id: model.id }, thinkingLevel,
     };
   }
@@ -219,8 +217,8 @@ export default function workerTools(pi: ExtensionAPI): void {
           const worker = stored ?? await newWorker(tool, toolCallId, params, ctx, hc, signal);
           pi.appendEntry(WORKER_ENTRY, worker);
           const policy: WorkerRequest["resultPolicy"] = worker.tool === "microdo" ? "brief" : "retrospective";
-          const info = `Worker ${worker.name}. Worker model: ${modelLabel(worker.model)}; thinking: ${worker.thinkingLevel}.${worker.on ? ` Runs on ${worker.on}.` : ""}`;
-          const sessionCommand = resumeCommand(worker.sessionFile, worker.on);
+          const info = `Worker ${worker.name}. Worker model: ${modelLabel(worker.model)}; thinking: ${worker.thinkingLevel}.${worker.on ? ` Runs on ${worker.on}.` : ""}${worker.remote ? ` Tools run on ${worker.remote} over SSH.` : ""}`;
+          const sessionCommand = resumeCommand(worker.sessionFile, worker.on, worker.remote);
           try {
             const machine = await machineFor(hc, worker.on, signal);
             const id = makeWorkerId();
@@ -238,7 +236,8 @@ export default function workerTools(pi: ExtensionAPI): void {
             await machine.writeText(artifact(artifactDir, "request.json"), JSON.stringify(request), signal);
             const result = await runWorkerResult({
               hc, parent: terminal, machine, id, name: worker.name, cwd: worker.cwd, sessionFile: worker.sessionFile,
-              args: worker.args, env: childEnvironment(machine.on === undefined), artifactDir, prompt,
+              args: worker.args, artifactDir, prompt,
+              env: { ...childEnvironment(machine.on === undefined), ...worker.remote && { [REMOTE_ENV]: worker.remote } },
             }, {
               signal,
               onUpdate: onUpdate && ((update) => onUpdate({
@@ -248,7 +247,7 @@ export default function workerTools(pi: ExtensionAPI): void {
             });
             return {
               content: [{ type: "text", text: `${info}\n\n${formatResult(result)}` }],
-              details: { name: worker.name, tool: worker.tool, cwd: worker.cwd, on: worker.on, sessionFile: worker.sessionFile, artifactDir, model: worker.model, thinkingLevel: worker.thinkingLevel, ...params.rank !== undefined && { rank: params.rank }, sessionCommand, result },
+              details: { name: worker.name, tool: worker.tool, cwd: worker.cwd, on: worker.on, remote: worker.remote, sessionFile: worker.sessionFile, artifactDir, model: worker.model, thinkingLevel: worker.thinkingLevel, ...params.rank !== undefined && { rank: params.rank }, sessionCommand, result },
               structuredContent: output("finished", result, worker),
             };
           } catch (error) {

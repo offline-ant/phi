@@ -6,7 +6,7 @@ import type { AgentEndEvent, ExtensionAPI, ExtensionContext } from "@earendil-wo
 import { ERROR_CLAIM_EVENT, ERROR_CONTINUE_EVENT, SELF_COMPACT_HANDOFF_EVENT, type ErrorClaim, type ErrorContinue, type SelfCompactHandoff } from "../../lib/events.ts";
 import { artifact, parseRequest, RETROSPECTIVE_PROMPT, WORKER_ENV, formatRetryTime, type WorkerGuidance, type WorkerRequest, type WorkerResult, type WorkerStatus } from "./protocol.ts";
 
-const SUBWORKER_TOOLS = new Set(["do", "microdo", "delegate", "fresh_look"]);
+const SUBWORKER_TOOLS = new Set(["do", "microdo", "delegate"]);
 // Public provider hooks, see docs/orchestration.md.
 const RECOVERY_POLICY_EVENT = "pi-provider:recovery-policy";
 const RECOVERY_STATUS_EVENT = "pi-provider:recovery-status";

@@ -1,8 +1,9 @@
 # Orchestration
 
-Workers (`do`, `microdo`, `delegate`, `fresh_look`), shell panels (`panel-start`,
+Workers (`do`, `microdo`, `delegate`), shell panels (`panel-start`,
 `panel-read`, `panel-send`, `panel-close`), `wait` and `/fork-here`, all as
-[hc](https://herdr.dev/core/) terminals. Source: `extensions/orchestration/`, entry
+[hc](https://herdr.dev/core/) terminals, and [remote execution](#remote-execution-over-ssh-pi_remote)
+of the file and shell tools over SSH. Source: `extensions/orchestration/`, entry
 `index.ts`; hc client: `lib/hc.ts`.
 
 ## Requirements
@@ -39,8 +40,7 @@ reason `quit`); a crashed Pi leaves them running (`hc ls`, `hc kill`).
 before the calling assistant message, in the current directory. `microdo({task})`
 (at most 40 characters) does the same and reports in at most three sentences
 without a retrospective. `delegate({task, folder?, on?, rank?})` starts blank with
-the folder's project instructions; `fresh_look` also without context files,
-skills, templates and system prompts (disabled at startup; enable it in `/tools`).
+the folder's project instructions.
 Calls of one batch run concurrently. Workers get this Pi's active tools in the same
 order plus `do`, its model and thinking level (or a ranked model), so an inheriting
 worker's first request extends the parent's and can reuse its prompt cache.
@@ -75,10 +75,10 @@ worker's first request extends the parent's and can reuse its prompt cache.
   `do({resume: "<name>", task})` reopens that session with its model and machine
   and a new request (refused while that worker still runs). Failures name the
   worker, the resume call, and a command to reopen it by hand
-  (`hc run --bg [--on m] -- pi --session '<file>'`).
+  (`hc run --bg [--on m] -- [env 'PI_REMOTE=<target>'] pi --session '<file>'`).
 - **Ranks.** `/delegate-models [first-rank] provider/model ...` saves
-  `delegate-models.json` in Pi's agent directory; with it, `do`, `delegate` and
-  `fresh_look` take `rank` (the first available model at that rank or above).
+  `delegate-models.json` in Pi's agent directory; with it, `do` and `delegate`
+  take `rank` (the first available model at that rank or above).
   `/codemode-delegate` (`codemode-delegate.json`) lets codemode scripts call the
   worker tools; nested calls fork before the outer model-issued call.
 - **Context warning.** Above 90% context the first `do`/`microdo` on a branch is
@@ -116,6 +116,71 @@ open it in a new hc terminal beside this one. `ask`'s "Discuss in a fork" emits
 `phi:fork` (`lib/events.ts`); orchestration answers it the same way. A fork gets a
 system prompt section saying it is an independent fork.
 
+## Remote execution over SSH (PI_REMOTE)
+
+A Pi whose environment sets `PI_REMOTE=destination[:/abs/path]` (any OpenSSH
+destination, including `~/.ssh/config` aliases; without a path, the remote home;
+a trailing slash is allowed and keeps a final space in the path) keeps Pi itself
+local: providers and authentication, the session, browser and web tools,
+codemode, and the hc terminals of workers, panels and forks. Only execution
+moves. `remote.ts` replaces `read`, `write`, `edit`, `bash`, `ls` and `find` with
+Pi's own tool definitions over remote operations (`remote-tools.ts`; `bash` keeps
+the 900-second default of `lib/bash-tool.ts`) and routes the user's `!`/`!!`
+commands through the `user_bash` hook. Relative paths resolve against the remote
+directory and `~` is the remote home. [`py`](extensions.md#py) runs through this
+`bash`, so its interpreter, code and `PY_DIR` are remote. The remote host needs
+bash, coreutils, `base64 -d` and, for `find`, `rg`; nothing of Pi is installed
+there. `PI_REMOTE` is read at startup: changing the target needs a new Pi.
+
+- **Connection** (`ssh.ts`): every call uses one multiplexed OpenSSH connection
+  per destination (`ControlMaster=auto`, `ControlPersist=600`, `BatchMode=yes`,
+  sockets in the private `${TMPDIR:-/tmp}/pi-ssh-<uid>/%C`, shared by this
+  user's Pi processes). The devices repository's connect-pi launcher relies on
+  this control path and on the `PI_REMOTE` format. Remote login shells differ
+  (fish, zsh, bash), so the remote command is a fixed bootstrap carrying a
+  base64-encoded bash script (limit about 90 KB per command). File contents
+  travel on stdin, byte-exact.
+- **bash:** output streams as it arrives. The command runs in its own remote
+  process group under a watchdog that kills the group when ssh's stdin closes,
+  so Escape, timeouts and a dying Pi stop it remotely. The exit status is
+  reported separately, so background descendants that keep stdout open do not
+  hold the result, and a missing status is a connection failure. Truncated
+  output's full-output file is copied to the same path on the remote host.
+- **grep:** Pi's grep spawns ripgrep locally even with custom operations, so it
+  is deactivated and replaced with a tool that fails with "use rg through bash".
+- **Other areas stand down** (`lib/remote.ts`): safety's local `bash` and its
+  linted `edit`/`write`, and context's local `AGENTS.d/`.
+- **System prompt:** the `cwd` section shows the remote directory and the
+  `remote` section explains the split. Each run loads the remote
+  `AGENTS.override.md`/`AGENTS.md`/`CLAUDE.md` of the remote directory and its
+  ancestors (Pi's rules) into project context and the remote `AGENTS.d/` into
+  the `agents_d` section, in one round trip (`remote-context.ts`). Local
+  project context files and local skills are removed; the global
+  `~/.pi/agent/AGENTS.md` stays.
+- **Failures:** an invalid or unreachable target never falls back to local
+  execution: tools fail with the SSH error, the prompt says the host is
+  unavailable, and the footer status shows `SSH <target> unavailable` instead of
+  `SSH <destination>:<dir>/`. A later call reconnects.
+- **Children** (`remote-session.ts`): workers without `on` (`do`, `microdo`,
+  `delegate`), `/fork-here` forks and their recovery commands inherit the
+  target. hc builds a terminal's environment from the core's, so the parent
+  passes `PI_REMOTE=<destination>:<absolute dir>/` explicitly; a `delegate` or
+  fork `folder` is a path on the remote host, relative to its directory, and the
+  child's Pi starts in this Pi's local directory. Workers record the target
+  (`phi:worker` `remote`) and `do({resume})` restores it. Workers with `on` run
+  Pi on that hc machine with local tools there, without the target.
+- **Panels:** without `on`, `panel-start` runs
+  `ssh -t <destination> 'cd <dir> && exec bash -l -c <command>'` under the local
+  capture, so `panel-send` and `wait` follow the remote shell's OSC 133 marks;
+  `folder` is remote. Panels with `on` are unchanged.
+- **Resume:** the branch records `phi:remote` `{target}` entries; resuming one
+  without `PI_REMOTE` warns that tools now run locally.
+
+Limits: `wait({file|pid})`, the TUI's `@` file completion, `/cwd`, `/worktree`,
+the edit preview diff before execution and any other extension that touches the
+filesystem directly still act locally. Remote non-interactive shell startup
+files must not print to stdout.
+
 ## Contracts with other areas
 
 - `lib/events.ts`: `phi:error-claim` (the worker claims failed runs outside its
@@ -129,16 +194,24 @@ system prompt section saying it is an independent fork.
 - Extension status `orchestration-waiting` is `waiting` while every running tool
   only waits on workers or `wait`; `worker` shows a worker's state.
 - Session entries: `phi:worker-session` and `phi:fork-session` mark child session
-  files; `phi:worker` records workers on the parent's branch.
+  files; `phi:worker` records workers on the parent's branch; `phi:remote` records
+  the SSH target.
+- `lib/remote.ts` (`PI_REMOTE`) and `lib/bash-tool.ts` (the 900-second `bash`)
+  are shared with safety and context.
 
 ## Tests
 
 ```sh
 node scripts/test.mjs test/orchestration/*.test.ts
 REAL_HC=1 node scripts/test.mjs test/orchestration/real-hc.test.ts   # disposable core; REAL_HC_BIN selects hc
+PI_REMOTE_NATIVE=1 [PI_REMOTE_NATIVE_TARGET=user@host] node scripts/test.mjs test/orchestration/remote-native.test.ts   # real sshd, default localhost
 ```
 
 Unit tests use a fake hc socket (`test/orchestration/fakes.ts`); the panel tests
 run real shells under `script`. The real lane starts its own core under a
 temporary HOME, runs a Pi worker with the in-process faux model
 (`test/orchestration/faux.ts`) and a marked bash panel, and stops the core.
+Remote tests put a fake `ssh` first on PATH (`test/orchestration/ssh-stub.ts`)
+that runs the remote script in a private "remote home" on this machine;
+`remote-extension.test.ts` drives a real Pi SDK session with a faux model. The
+native lane needs key login to the target.

@@ -85,6 +85,10 @@ unchanged questions. Other modes than the TUI are told that ask needs it.
   Commands of 120 characters or more skip every lint except the git guards, the
   Pi launch guard and the rewrite reminder. This is command inspection, not a
   security boundary.
+- Under `PI_REMOTE` ([remote execution](orchestration.md#remote-execution-over-ssh-pi_remote))
+  `bash`, `edit` and `write` run over SSH with the same 900-second default and
+  no post-write lints: local linters cannot see the remote files. Command lints
+  still apply.
 
 ## py
 
@@ -97,7 +101,9 @@ A base folder that is a symlink or owned by another user is refused.
 
 The tool is on by default and can be toggled in `/tools`; `bash` must be
 enabled, since py runs through Pi's nested bash tool (hooks, streaming,
-cancellation, timeouts and output recovery included).
+cancellation, timeouts and output recovery included). Under `PI_REMOTE` that
+bash runs over SSH, so the interpreter, `uv`, the code and `PY_DIR` are on the
+remote host; `py.json` stays local.
 
 `uv run` uses an isolated environment and an installed interpreter; Python is
 never downloaded, and the project environment, dependencies and lockfile are not
@@ -167,7 +173,9 @@ output keeps the last 2,000 lines or 50 KB.
 - Before every run, `AGENTS.d/` in the current directory and every ancestor is
   loaded, outermost first: each directory's top-level files and file symlinks
   alphabetically, with subdirectories listed in a tree but not loaded. Paths are
-  relative to the current directory; contents refresh each run.
+  relative to the current directory; contents refresh each run. Under
+  `PI_REMOTE` the remote directory's `AGENTS.d/` loads instead
+  ([remote execution](orchestration.md#remote-execution-over-ssh-pi_remote)).
 - `/init-agents-md [instructions]` asks the agent to create or update
   `./AGENTS.md` from the [rules template](../extensions/context/agents-md-template.md),
   keeping the project's own rules.
