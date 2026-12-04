@@ -143,12 +143,21 @@ test("workers and forks here inherit this session's SSH target with remote folde
   assert.equal(runs()[2].env.PI_REMOTE, undefined);
   assert.equal(elsewhere.structuredContent.remote, undefined);
 
+  // A fork is this terminal's sibling: its hc parent, and its Herdr space as a new tab there.
+  fake.terminals.set("t1", terminalRecord("t1", { "herdr.space": "sp1", "herdr.tab": "tb1" }, { parent: "t0" }));
   const fork = await withHc(hc, async () => {
     Object.assign(hc.handlers, { "terminal.run": (params: any) => terminalRecord("t9", params.labels) });
     return forkHere(pi.api, ctx, { folder: "sub" }, null);
   });
   assert.equal(fork.terminal, "t9");
   assert.deepEqual([runs()[3].labels.phi, runs()[3].cwd, runs()[3].env.PI_REMOTE], ["fork", dir, `box:${project}/sub/`]);
+  assert.deepEqual([runs()[3].parent, runs()[3].no_parent, runs()[3].outlive_parent], ["t0", undefined, true]);
+  assert.deepEqual([runs()[3].labels["phi.parent"], runs()[3].labels["herdr.space"], runs()[3].labels["herdr.tab"]], ["t1", "sp1", undefined]);
+
+  // A top-level terminal's sibling has no parent.
+  fake.terminals.set("t1", terminalRecord("t1", {}, { parent: null }));
+  await withHc(hc, () => forkHere(pi.api, ctx, {}, null));
+  assert.deepEqual([runs()[4].parent, runs()[4].no_parent, runs()[4].labels["herdr.space"]], [undefined, true, undefined]);
 });
 
 test("a worker that exits without a result fails with its last reply; cancellation ends its terminal", async (t) => {

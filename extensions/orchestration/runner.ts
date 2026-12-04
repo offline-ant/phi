@@ -51,7 +51,10 @@ export const phiLabels = (kind: PhiKind, name: string, parent: string): Record<s
 
 export interface TerminalSpec {
   hc: Hc;
+  /** The terminal that starts it (`phi.parent`), and its hc parent unless `hcParent` is given. */
   parent: string;
+  /** hc parent when it is not `parent`: a fork is its starter's sibling (null: none). */
+  hcParent?: string | null;
   machine: Machine;
   kind: PhiKind;
   name: string;
@@ -73,7 +76,8 @@ export async function startTerminal(spec: TerminalSpec): Promise<string> {
     argv: spec.argv, cwd: spec.cwd, env: spec.env ?? {},
     labels: { ...phiLabels(spec.kind, spec.name, spec.parent), ...spec.extraLabels },
     no_notify: true, rm: spec.rm, keep: false, outlive_parent: spec.outlive,
-    ...remote ? { on: spec.machine.on, no_parent: true } : { parent: spec.parent },
+    ...remote ? { on: spec.machine.on, no_parent: true }
+      : spec.hcParent === null ? { no_parent: true } : { parent: spec.hcParent ?? spec.parent },
   }, { timeoutMs: RUN_TIMEOUT_MS });
   if (typeof result.address !== "string") throw new Error("hc started a terminal without an address");
   return result.address;

@@ -28,7 +28,7 @@ OSC 7577 resume after a core restart never brings one back.
 |---|---|---|
 | worker | `parent`, `no_notify`, `rm` | when its result is written (it shuts itself down), when the call is cancelled, or with its parent's program |
 | panel | `parent`, `no_notify` | with its parent's program, or `panel-close` (which also removes the record) |
-| fork | `parent`, `no_notify`, `rm`, `outlive_parent` | when its user quits it |
+| fork | the starting terminal's own `parent` (none: `no_parent`), its `herdr.space` label, `no_notify`, `rm`, `outlive_parent` | when its user quits it |
 
 hc parents live on one core: a terminal on another machine has none. This Pi ends
 the workers and panels it started there when it quits (`session_shutdown` with
@@ -112,7 +112,9 @@ error). `file` and `pid` are on this machine.
 `/fork-here [name] [folder] [-- <prompt>]` and Ctrl+Alt+F copy this conversation
 to a new session (the active branch, or while running the latest finished entry)
 with the parent's model, thinking and active tools (`phi:tool-selection`), and
-open it in a new hc terminal beside this one. `ask`'s "Discuss in a fork" emits
+open it in a new hc terminal as this terminal's sibling: it gets this terminal's
+hc parent, not this terminal, and its `herdr.space` label, so the Herdr app shows
+it as an agent of its own in a new tab of the same space. `ask`'s "Discuss in a fork" emits
 `phi:fork` (`lib/events.ts`); orchestration answers it the same way. A fork gets a
 system prompt section saying it is an independent fork.
 

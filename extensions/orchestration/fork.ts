@@ -1,9 +1,9 @@
-// fork-here: an independent copy of this conversation in a new hc terminal beside this one, with the
-// same model, thinking and active tools. It outlives this Pi; the parent is never changed.
+// fork-here: an independent copy of this conversation in a new hc terminal, a sibling of this one, with
+// the same model, thinking and active tools. It outlives this Pi; the parent is never changed.
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { FORK_EVENT, type ForkRequest, type ForkResult } from "../../lib/events.ts";
-import { hcTerminals, type Hc } from "../../lib/hc.ts";
+import { hcTerminal, hcTerminals, type Hc } from "../../lib/hc.ts";
 import { REMOTE_ENV } from "../../lib/remote.ts";
 import { localMachine } from "./machine.ts";
 import { modelCliArgs } from "./models.ts";
@@ -86,8 +86,12 @@ export async function forkHere(pi: ExtensionAPI, ctx: ExtensionContext, input: F
   await localMachine.writeText(prepared.sessionFile, prepared.text, signal);
   // A prompt is Pi's initial message: one starting like an option or @file would be read as one.
   const prompt = input.prompt?.trim() ? (/^[-@]/.test(input.prompt) ? ` ${input.prompt}` : input.prompt) : undefined;
+  // A sibling, not a child: this terminal's own hc parent, and in the Herdr app a new tab in its space.
+  const source = await hcTerminal(hc, parent, signal);
+  const space = source?.labels["herdr.space"];
   const terminal = await startTerminal({
-    hc, parent, machine: localMachine, kind: "fork", name, cwd, outlive: true, rm: true,
+    hc, parent, hcParent: source?.parent ?? null, machine: localMachine, kind: "fork", name, cwd, outlive: true, rm: true,
+    ...space && { extraLabels: { "herdr.space": space } },
     argv: [...piCommand(localMachine), "--session", prepared.sessionFile, ...modelCliArgs(ctx.model, pi.getThinkingLevel()), ...prompt ? [prompt] : []],
     env: {
       ...process.env[NESTING_ENV] ? { [NESTING_ENV]: process.env[NESTING_ENV] } : {},
