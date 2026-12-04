@@ -4,7 +4,9 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, run, props, window, shared, setShared, updates, layout } from "herdr";
+import { theme, run, props, window, shared, setShared, updates, layout, nextCommand } from "herdr";
+
+const toggleLocal = () => setShared("phi.spaces.local", shared("phi.spaces.local") !== true);
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -28,6 +30,12 @@ function toggleSidebar() {
 }
 
 export default class WorkspaceChrome extends View {
+  init(_props, cx) {
+    // The top bar's copy answers the palette command; the footer's would toggle it back.
+    cx.spawn(async () => {
+      for (;;) if (await nextCommand() === "toggle-local" && !this.footer) toggleLocal();
+    });
+  }
   button(id, label, action) {
     const t = theme();
     return div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
@@ -35,14 +43,15 @@ export default class WorkspaceChrome extends View {
   }
   localButton(t) {
     const on = shared("phi.spaces.local") === true;
-    return this.button("local-spaces", svg("mods/workspace-chrome/monitor.svg").size(15), () => setShared("phi.spaces.local", !on))
+    return this.button("local-spaces", svg("mods/workspace-chrome/monitor.svg").size(15), toggleLocal)
       .when(on, el => el.bg(t.selected).text_color(t.foreground))
       .tooltip(on ? "Hide this computer's spaces" : "Show this computer's spaces");
   }
   render() {
     const t = theme();
     const collapsed = narrow();
-    if (props()?.footer) {
+    this.footer = Boolean(props()?.footer);
+    if (this.footer) {
       const row = (id, icon, label, dim, action) => h_flex().id(id).h(28).px(8).gap(9).items_center().rounded(8)
         .when(collapsed, el => el.relative().w(32).px(0).justify_center().tooltip(label))
         .text_color(dim ? t.dim : t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()

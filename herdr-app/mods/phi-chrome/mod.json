@@ -1,1 +1,5 @@
-{ "place": "none" }
+{
+  "place": "none",
+  "title": "Sidebar top bar (phi: this computer's spaces toggle)",
+  "palette": [{ "title": "Show or hide this computer's spaces", "command": "phi-chrome.toggle-local", "words": "spaces local machine sidebar" }]
+}
