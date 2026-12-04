@@ -32,9 +32,11 @@ its own entry (`claude <id>`), shown as the Claude icon followed by the ID. Shar
 
 With agents on other machines, the spaces list starts with those machines' groups: the
 "Spaces +" header and the This computer group are hidden. The monitor button in the sidebar's
-top bar (next to search) shows them again and stays lit while they are; the choice is kept in
-the app's shared storage (`phi.spaces.local`). While the shown space is on this computer, its
-group is shown regardless. With no other machine known, the list is Herdr's.
+top bar (next to search), or "Show or hide this computer's spaces" in the palette
+(`phi-chrome.toggle-local`, bindable in `keys.json`), shows them again; the button stays lit
+while they are. The choice is kept in the app's shared storage (`phi.spaces.local`). While
+the shown space is on this computer, its group is shown regardless, and the button has
+nothing to hide. With no other machine known, the list is Herdr's.
 
 ## Dictation
 
