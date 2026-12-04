@@ -1,7 +1,7 @@
 // phi: modified from Herdr app 0.1.20's shipped `spaces` mod (Apache-2.0, see ../../LICENSE).
 // Changes: while shared `phi.spaces.local` isn't true (phi-chrome's monitor button) and
 // another machine is known, the "Spaces +" header and this computer's group are left out,
-// unless the active space is on this computer.
+// unless the active space is on this computer. Right-click opens phi-menu (no worktree items).
 
 // Workspace spaces: stable colored avatars, worktrees under their checkout,
 // grouped by machine when more than one is known. After a space's name, the repo
@@ -307,7 +307,7 @@ export default class Spaces extends View {
 
   menu(w) {
     // A popup is as tall as its items; height is only the most.
-    openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: w.id } } });
+    openOverlay({ mod: "phi-menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: w.id } } });
   }
 
   orderingDue(now) {

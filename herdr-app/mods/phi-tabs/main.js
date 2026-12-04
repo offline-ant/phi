@@ -1,6 +1,6 @@
 // phi: modified from Herdr app 0.1.18's shipped `tabs` mod (Apache-2.0, see ../../LICENSE).
-// Changes: "+" starts Pi (right-click: Herdr's new menu), a usage chip (./usage.js) after
-// the panel buttons, and the "usage-refresh" command.
+// Changes: "+" starts Pi (right-click: phi-new-menu), no Changes button, a usage chip
+// (./usage.js) after the Files button, and the "usage-refresh" command.
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
@@ -156,7 +156,7 @@ export default class Tabs extends View {
       ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
       : 10;
     const panel = find(root, "panel"), body = find(root, "panel-body");
-    const enabled = shared("workspace.panels") ?? ["files", "changes"];
+    const enabled = (shared("workspace.panels") ?? ["files"]).filter((id) => id === "files");
     this.syncPanel(space, panel, body, enabled);
     const panelButton = (id, label, icon) => {
       const on = panel && !panel.hidden && body?.active === id;
@@ -174,11 +174,10 @@ export default class Tabs extends View {
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
         .children(shown.map(item)))
-      // + starts Pi in the shown space; right-click + for Herdr's menu (terminal, other agents, worktrees).
+      // + starts Pi in the shown space; right-click + for the new menu (terminal, other agents).
       .child(button("tab-new", "+", () => run("tab.new", { space: space?.id, argv: ["pi"] }))
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }); }))
+        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "phi-new-menu", kind: "popup", width: 250, height: 450 }); }))
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
-      .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
       .child(usageChip(t, stop))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/phi-tabs/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/phi-tabs/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))

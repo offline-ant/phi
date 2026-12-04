@@ -3,6 +3,7 @@
   "id": "root",
   "type": "row",
   "titlebar": "none",
+  "terminal_menu": "phi-menu",
   "traffic_lights": [
     12,
     16
@@ -62,7 +63,7 @@
               },
               "min": 90,
               "content": {
-                "mod": "agents"
+                "mod": "phi-agents"
               }
             }
           ]
@@ -153,13 +154,6 @@
                       "type": "block",
                       "content": {
                         "mod": "files"
-                      }
-                    },
-                    {
-                      "id": "changes",
-                      "type": "block",
-                      "content": {
-                        "mod": "changes"
                       }
                     }
                   ]

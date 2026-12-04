@@ -270,7 +270,7 @@ install_app() {
 		die "cannot copy the layout and mods from $source"
 	echo "phi: installed phi's layout and mods from $source into $home"
 	program=$(herdr_app) || { echo "phi: the Herdr app is not installed; select the phi layout once it is"; return; }
-	for mod in phi-tabs phi-pane phi-usage phi-spaces phi-chrome; do "$program" check "$home/mods/$mod" || die "mod $mod does not load"; done
+	for mod in phi-tabs phi-pane phi-usage phi-spaces phi-chrome phi-agents phi-menu phi-new-menu; do "$program" check "$home/mods/$mod" || die "mod $mod does not load"; done
 	if pgrep -u "$(id -u)" -x herdr-app >/dev/null; then
 		"$program" do layout.switch '{"name":"phi"}' >/dev/null && echo "phi: switched the Herdr app to the phi layout"
 	else

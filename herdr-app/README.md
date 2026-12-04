@@ -2,14 +2,17 @@
 
 A layout and mods for the [Herdr app](https://herdr.dev) (the desktop window, `herdr-app`),
 made from its shipped `main` layout and `tabs` and `pane` mods (Herdr app 0.1.18) and its
-`spaces` and `workspace-chrome` mods (0.1.20).
+`spaces`, `workspace-chrome`, `agents`, `menu` and `new-menu` mods (0.1.20).
 
 | Path | What it is |
 |---|---|
-| `layouts/phi.json` | Herdr's `main` layout with `phi-tabs` as the tab bar, `phi-pane` as the pane header, `phi-spaces` as the spaces list and `phi-chrome` as the sidebar's top bar and footer |
-| `mods/phi-spaces/` | Herdr's `spaces` list without the "Spaces +" header and this computer's group while another machine is known ([below](#this-computers-spaces)) |
+| `layouts/phi.json` | Herdr's `main` layout with `phi-tabs` as the tab bar, `phi-pane` as the pane header, `phi-spaces` as the spaces list, `phi-agents` as the agents list, `phi-chrome` as the sidebar's top bar and footer, `phi-menu` as the pane right-click menu, and only the Files side panel (no Changes) |
+| `mods/phi-spaces/` | Herdr's `spaces` list without the "Spaces +" header and this computer's group while another machine is known ([below](#this-computers-spaces)); right-click opens `phi-menu` |
+| `mods/phi-agents/` | Herdr's `agents` list; right-click on an agent opens `phi-menu`'s agent menu ([below](#fork)) |
+| `mods/phi-menu/` | Herdr's context menus without the worktree items, with Fork for Pi agents ([below](#fork)) |
+| `mods/phi-new-menu/` | Herdr's new menu (terminal, agents, new space) without the worktree items |
 | `mods/phi-chrome/` | Herdr's `workspace-chrome` with a monitor button before the sidebar toggle that shows or hides them |
-| `mods/phi-tabs/` | Herdr's `tabs` mod with two changes: **+** starts `pi` in the shown space (right-click **+** opens Herdr's new menu: terminal, other agents, worktrees), and a usage chip (Claude and Codex icons with each account's highest window share) after the Files/Changes buttons |
+| `mods/phi-tabs/` | Herdr's `tabs` mod with three changes: **+** starts `pi` in the shown space (right-click **+** opens `phi-new-menu`), no Changes button, and a usage chip (Claude and Codex icons with each account's highest window share) after the Files button |
 | `mods/phi-usage/` | The popup the chip opens: per account and window a bar, share used and time to reset, plus ↻ |
 | `mods/phi-pane/` | Herdr's `pane` header with a 🎤 button that dictates into that pane ([below](#dictation)) |
 
@@ -17,6 +20,15 @@ Install them with [`phi install-app`](../docs/desktop.md), which copies `layouts
 into the window user's `~/.config/herdr-app`, checks the mods and switches to the layout.
 Rerun it after changing these files; Herdr reloads mods in place. `ctrl-shift-l` cycles back
 to Herdr's layouts.
+
+## Fork
+
+Right-click a Pi agent in the agents list (or in its pane) and choose **Fork**: phi's
+[`/fork-here`](../docs/orchestration.md#forks) opens an independent copy of that conversation
+as a sibling: a new tab in the same space, listed as an agent of its own. The menu sends Pi's fork shortcut (Ctrl+Alt+F) to the agent's terminal,
+so it works while the agent works (the fork then starts from the last finished message) and
+leaves its draft alone. A dialog open in that Pi takes the key instead. The agent menu also has
+Rename and Close (its pane); a sub-agent without a pane has no menu.
 
 ## Usage chip
 
@@ -67,11 +79,14 @@ Herdr never updates copies. After a Herdr app update, diff its shipped
 `~/.config/herdr-app/mods/tabs/main.js` against the 0.1.18 version and carry the changes into
 `mods/phi-tabs/main.js` (its header lists phi's changes); likewise `mods/pane/main.js` and
 `mods/phi-pane/main.js`, `mods/spaces/main.js` and `mods/phi-spaces/main.js`,
-`mods/workspace-chrome/main.js` and `mods/phi-chrome/main.js` (0.1.20 for these two), and
+`mods/workspace-chrome/main.js` and `mods/phi-chrome/main.js`, `mods/agents/main.js` and
+`mods/phi-agents/main.js`, `mods/menu/main.js` and `mods/phi-menu/main.js`,
+`mods/new-menu/main.js` and `mods/phi-new-menu/main.js` (0.1.20 for these five), and
 `layouts/main.json` and `layouts/phi.json`.
 
 ## License
 
 `mods/phi-tabs/` (except `usage.js`), `mods/phi-pane/` (except `dictation.js` and `mic.svg`),
-`mods/phi-spaces/`, `mods/phi-chrome/` and `layouts/phi.json` are modified copies of Herdr app files under the
+`mods/phi-spaces/`, `mods/phi-chrome/`, `mods/phi-agents/`, `mods/phi-menu/`, `mods/phi-new-menu/`
+and `layouts/phi.json` are modified copies of Herdr app files under the
 [Apache License 2.0](LICENSE); the rest is phi's MIT.
