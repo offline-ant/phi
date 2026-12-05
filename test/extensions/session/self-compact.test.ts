@@ -76,6 +76,14 @@ async function fixture(t: TestContext, keepRecentTokens = 300, before: Extension
           return { content: [{ type: "text", text: "noop done" }], details: {} };
         },
       });
+      // A codemode-like host whose result ends the run when its nested call asks to.
+      pi.registerTool({
+        name: "script", label: "script", description: "Test host that calls self_compact.", parameters: Type.Object({ note: Type.String() }),
+        async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+          const outcome = await ctx.executeTool(SELF_COMPACT_TOOL, { note: params.note }, { signal });
+          return { content: [{ type: "text", text: "script done" }], details: {}, isError: outcome.isError, terminate: outcome.result.terminate };
+        },
+      });
       pi.events.on(SELF_COMPACT_HANDOFF_EVENT, (event) => handoffs.push(event as SelfCompactHandoff));
     }, ...before, selfCompact, ...after];
   const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd, sessionManager, sessionStartEvent }) => {
@@ -87,7 +95,7 @@ async function fixture(t: TestContext, keepRecentTokens = 300, before: Extension
     });
     const created = await createAgentSessionFromServices({
       services, sessionManager, sessionStartEvent,
-      model: provider.getModel(), thinkingLevel: "off", tools: ["noop", SELF_COMPACT_TOOL],
+      model: provider.getModel(), thinkingLevel: "off", tools: ["noop", "script", SELF_COMPACT_TOOL],
     });
     assert.deepEqual(created.extensionsResult.errors, []);
     return { ...created, services, diagnostics: services.diagnostics };
@@ -197,6 +205,18 @@ test("self_compact runs native compaction, keeps recent messages, delivers the n
   assert.equal(JSON.stringify(last.content).includes(JSON.stringify(note).slice(1, -1)), true, "note delivered verbatim last");
   const leaf = f.session.sessionManager.getLeafEntry();
   assert.ok(leaf?.type === "message" && leaf.message.role === "assistant");
+});
+
+test("self_compact called from a script hands off at the script's call when the script's result ends the run", { timeout: 20_000 }, async (t) => {
+  const f = await fixture(t);
+  await f.run(`OLD-TASK ${PAD}`, [fauxAssistantMessage("old done")]);
+  const scriptCall = fauxAssistantMessage(fauxToolCall("script", { note: "nested note" }, { id: "script-1" }), { stopReason: "toolUse" });
+  await f.run(`RECENT-TASK ${PAD}`, [scriptCall, fauxAssistantMessage("continued")]);
+
+  assert.equal(f.compactions().length, 1);
+  assert.deepEqual(f.reports(), ["nested note"]);
+  assert.deepEqual(f.handoffs.map((handoff) => [handoff.state, handoff.toolCallId]), [["pending", "script-1"], ["resumed", "script-1"]]);
+  assert.equal(f.workRequests.length, 3, "the script's result ended the run; one continuation follows the note");
 });
 
 test("repeated cycles chain the previous summary", { timeout: 20_000 }, async (t) => {

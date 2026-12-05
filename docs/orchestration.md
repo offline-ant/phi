@@ -53,7 +53,9 @@ worker's first request extends the parent's and can reuse its prompt cache.
   artifact directory, both on the worker's machine. It starts
   `pi --session <file> --provider … --model … --thinking … <first prompt>`; the
   first prompt is Pi's initial message, so delivery does not depend on typing or
-  readiness. `PHI_WORKER` names the artifact directory, `PI_NESTED` the depth
+  readiness. Workers and forks on this machine also get this Pi's `-e` extensions
+  (local paths made absolute), so they run the same interface; workers on other
+  machines do not, since the paths do not exist there. `PHI_WORKER` names the artifact directory, `PI_NESTED` the depth
   (a fourth level is refused), and `PI_CODING_AGENT_DIR` is passed on when set:
   hc builds a terminal's environment from the core's, not the caller's.
 - **Worker side** (`frame.ts`, active only with `PHI_WORKER`). When the first
@@ -77,12 +79,14 @@ worker's first request extends the parent's and can reuse its prompt cache.
   `do({resume: "<name>", task})` reopens that session with its model and machine
   and a new request (refused while that worker still runs). Failures name the
   worker, the resume call, and a command to reopen it by hand
-  (`hc run --bg [--on m] -- [env 'PI_REMOTE=<target>'] pi --session '<file>'`).
+  (`hc run --bg [--on m] -- [env 'PI_REMOTE=<target>'] pi [-e '<extension>' …] --session '<file>'`,
+  with `-e` only for workers on this machine).
 - **Ranks.** `/delegate-models [first-rank] provider/model ...` saves
   `delegate-models.json` in Pi's agent directory; with it, `do` and `delegate`
   take `rank` (the first available model at that rank or above).
-  `/codemode-delegate` (`codemode-delegate.json`) lets codemode scripts call the
-  worker tools; nested calls fork before the outer model-issued call.
+  Codemode scripts may call the worker tools; nested calls fork before the outer
+  model-issued call. `/codemode-delegate off` makes them model-only by saving
+  `{"enabled": false}` in `codemode-delegate.json`; `on` removes the file.
 - **Context warning.** Above 90% context the first `do`/`microdo` on a branch is
   not started and suggests `delegate`; retrying proceeds.
 

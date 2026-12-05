@@ -26,7 +26,8 @@ conversations and reopens one in a new hc terminal.
 orchestration:
 
 - `phi:fork` (`FORK_EVENT`): `ask` asks orchestration to fork the conversation,
-  ending before the `ask` call, into a new hc terminal. The handler sets the
+  ending before the model-issued call (`ask`, or the codemode call whose script
+  asked), into a new hc terminal. The handler sets the
   request's `result` promise; without one the fork fails with a message. The
   option appears only when `HC_TERMINAL_ID` is set.
 - `phi:error-claim` / `phi:error-continue`: a run whose failure an extension
@@ -60,6 +61,7 @@ submits with its answer. While the form is open, hc reports the terminal as
 In an hc terminal each question also offers **Fork (discuss separately)**: edit
 a discussion prompt, start a fork in a new terminal, then come back to the
 unchanged questions. Other modes than the TUI are told that ask needs it.
+Codemode scripts may call `ask`.
 
 ## safety
 
@@ -137,7 +139,11 @@ output keeps the last 2,000 lines or 50 KB.
 - `self_compact({note})`, called alone in its batch at a clean checkpoint, ends
   the run, runs Pi's native compaction (each summary capped at 3,000 words) and
   delivers the note verbatim as the next message, which continues the work. It
-  never retries; a failure is reported and work stops. From 69% context usage a
+  never retries; a failure is reported and work stops. A codemode script alone in
+  its batch may call it last: the handoff then belongs to the codemode call, and
+  needs a codemode tool whose result ends the run when a nested result has
+  `terminate`. Pi's built-in codemode does not end it, so there the handoff is
+  skipped with a report. From 69% context usage a
   reminder is added to each model request, not saved. Adapted from
   [disler/self-compact-pi-agent](https://github.com/disler/self-compact-pi-agent) (MIT).
 - When a run ends in an error nothing else recovers from (after Pi's retries

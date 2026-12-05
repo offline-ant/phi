@@ -1,6 +1,7 @@
 // The `ask` tool: questions the model asks the user, answered in one TUI form.
 import type { ExtensionAPI, SessionManager } from "@earendil-works/pi-coding-agent";
 import { FORK_EVENT, type ForkRequest } from "../../lib/events.ts";
+import { trackToolOrigins } from "../../lib/tool-origins.ts";
 import { askWithForm } from "./form.ts";
 import { type AskForkLauncher, AskParamsSchema, formatResult, type QuestionResult } from "./question.ts";
 
@@ -23,11 +24,11 @@ export function preToolCallLeafId(sessionManager: Pick<SessionManager, "getBranc
 }
 
 export default function askExtension(pi: ExtensionAPI) {
+	// Discussion forks end before the model-issued call: ask itself, or the codemode call around it.
+	const origin = trackToolOrigins(pi);
 	pi.registerTool({
 		name: "ask",
 		label: "Ask",
-		// Questions belong to the model's own tool call: its transcript position anchors discussion forks.
-		exposure: "model-only",
 		description:
 			"Ask the user interactive multiple-choice or free-form questions when a required preference, approval, or decision is missing. Returns answers keyed by question id; unanswered questions, cancellation and non-interactive use are reported explicitly.",
 		parameters: AskParamsSchema,
@@ -41,7 +42,9 @@ export default function askExtension(pi: ExtensionAPI) {
 			// Forks open in a new hc terminal through orchestration; elsewhere the option is absent.
 			const launchFork: AskForkLauncher | undefined = process.env.HC_TERMINAL_ID
 				? (prompt) => {
-					const request: ForkRequest = { prompt, branchFromId: preToolCallLeafId(ctx.sessionManager, "ask", toolCallId), ctx, signal };
+					const issued = origin(toolCallId);
+					if (!issued) throw new Error("Cannot identify the model-issued ask call; refusing to fork.");
+					const request: ForkRequest = { prompt, branchFromId: preToolCallLeafId(ctx.sessionManager, issued.toolName, issued.toolCallId), ctx, signal };
 					pi.events.emit(FORK_EVENT, request);
 					if (!request.result) throw new Error("Forks need phi's orchestration extension.");
 					return request.result;

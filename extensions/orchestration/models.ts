@@ -157,21 +157,24 @@ export function createModelLadder(pi: ExtensionAPI, changed: (ladder: ModelLadde
   };
 }
 
-/** `/codemode-delegate`: worker tools are model-only unless enabled; `changed` gets the new setting. */
+/** `/codemode-delegate`: codemode scripts may call the worker tools unless disabled; `changed` gets the new setting. */
 export function createCodemodeToggle(pi: ExtensionAPI, changed: (enabled: boolean) => void): { refresh(ctx: ExtensionContext): boolean } {
   const file = path.join(getAgentDir(), "codemode-delegate.json");
-  let enabled = false;
+  let enabled = true;
   let lastError: string | undefined;
 
   function refresh(ctx: ExtensionContext): boolean {
-    let next = false;
+    let next = true;
     let error: string | undefined;
     try {
       const data: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
-      if (!data || typeof data !== "object" || !("enabled" in data) || data.enabled !== true) throw new Error("Expected { enabled: true }; remove the file to disable.");
-      next = true;
+      if (!data || typeof data !== "object" || !("enabled" in data) || typeof data.enabled !== "boolean") throw new Error("Expected { enabled: false }; remove the file to enable.");
+      next = data.enabled;
     } catch (cause) {
-      if ((cause as NodeJS.ErrnoException).code !== "ENOENT") error = `Codemode delegation disabled: invalid ${file}: ${cause instanceof Error ? cause.message : String(cause)}`;
+      if ((cause as NodeJS.ErrnoException).code !== "ENOENT") {
+        next = false;
+        error = `Codemode delegation disabled: invalid ${file}: ${cause instanceof Error ? cause.message : String(cause)}`;
+      }
     }
     if (next !== enabled) {
       enabled = next;
@@ -183,7 +186,7 @@ export function createCodemodeToggle(pi: ExtensionAPI, changed: (enabled: boolea
   }
 
   pi.registerCommand("codemode-delegate", {
-    description: "Toggle whether codemode scripts may call do, microdo and delegate, or set on/off/status (saved globally; off by default)",
+    description: "Toggle whether codemode scripts may call do, microdo and delegate, or set on/off/status (saved globally; on by default)",
     getArgumentCompletions: (prefix) => ["on", "off", "status"].filter((value) => value.startsWith(prefix)).map((value) => ({ value, label: value })),
     async handler(args, ctx) {
       refresh(ctx);
@@ -191,13 +194,13 @@ export function createCodemodeToggle(pi: ExtensionAPI, changed: (enabled: boolea
       if (!["", "on", "off", "status"].includes(choice)) throw new Error("Usage: /codemode-delegate [on|off|status]");
       if (choice !== "status") {
         const next = choice === "" ? !enabled : choice === "on";
-        if (next) writePrivateJson(file, { enabled: true });
-        else fs.rmSync(file, { force: true });
+        if (next) fs.rmSync(file, { force: true });
+        else writePrivateJson(file, { enabled: false });
         refresh(ctx);
       }
       notify(pi, ctx, "phi:codemode-delegate", lastError ?? (enabled
-        ? `Codemode delegation enabled: scripts may call the worker tools. Saved in ${file}.`
-        : "Codemode delegation disabled: the worker tools are model-only (the default)."));
+        ? "Codemode delegation enabled: scripts may call the worker tools (the default)."
+        : `Codemode delegation disabled: the worker tools are model-only. Saved in ${file}.`));
     },
   });
   pi.on("session_start", async (_event, ctx) => { refresh(ctx); });

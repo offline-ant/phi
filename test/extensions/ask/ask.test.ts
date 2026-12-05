@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { EventEmitter } from "node:events";
+import type { ToolCall } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import askExtension from "../../../extensions/ask/index.ts";
@@ -17,7 +18,12 @@ type FormFactory = (tui: unknown, theme: unknown, keys: KeybindingsManager, done
 const KEY = { up: "\u001b[A", down: "\u001b[B", right: "\u001b[C", tab: "\t", shiftTab: "\u001b[Z", enter: "\r", escape: "\u001b", delete: "\u001b[3~" };
 const THEME = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
 
-/** The ask tool with an event bus; `forks` records fork requests a fake orchestration answers. */
+type ToolCallEvent = { toolName: string; toolCallId: string; parentToolCallId?: string };
+
+/**
+ * The ask tool with an event bus. `execute` first delivers the `tool_call` events Pi sends: one per
+ * call in `calls` (outer codemode calls first), then the ask call itself.
+ */
 function askFixture(t: TestContext, hcTerminal: string | undefined) {
   const previous = process.env.HC_TERMINAL_ID;
   if (hcTerminal === undefined) delete process.env.HC_TERMINAL_ID;
@@ -27,12 +33,21 @@ function askFixture(t: TestContext, hcTerminal: string | undefined) {
     else process.env.HC_TERMINAL_ID = previous;
   });
   const bus = new EventEmitter();
+  const piEvents = new EventEmitter();
   let execute!: AskExecute;
   askExtension({
     registerTool: (tool: { execute: AskExecute }) => { execute = tool.execute; },
+    on: (name: string, handler: (event: unknown) => void) => piEvents.on(name, handler),
     events: { emit: (name: string, data: unknown) => bus.emit(name, data), on: (name: string, handler: (data: unknown) => void) => bus.on(name, handler) },
   } as unknown as ExtensionAPI);
-  return { bus, execute: (...args: Parameters<AskExecute>) => execute(...args) };
+  return {
+    bus,
+    execute: (id: string, params: unknown, signal: AbortSignal | undefined, update: undefined, ctx: unknown, outer: ToolCallEvent[] = []) => {
+      for (const call of outer) piEvents.emit("tool_call", call);
+      piEvents.emit("tool_call", { toolName: "ask", toolCallId: id, parentToolCallId: outer.at(-1)?.toolCallId });
+      return execute(id, params, signal, update, ctx);
+    },
+  };
 }
 
 /** Opens the TUI form of an ask on a terminal of ROWS rows; returns the component and the ask's result. */
@@ -57,15 +72,21 @@ function openForm(fixture: ReturnType<typeof askFixture>, params: unknown, rows 
 
 const questions = [{ id: "choice", question: "Which option?", options: [{ label: "A" }, { label: "B" }], multi: true }];
 
-test("a discussion fork branches before the ask call while the question and its selections stay open", async (t) => {
-  const fixture = askFixture(t, "t1");
+/** A session whose last assistant message makes `call`; returns the session and the entry before that message. */
+function askedSession(call: Omit<ToolCall, "type">) {
   const session = SessionManager.inMemory("/tmp");
   const before = session.appendMessage({ role: "user", content: "pick", timestamp: Date.now() });
   session.appendMessage({
-    role: "assistant", content: [{ type: "toolCall", id: "ask-call", name: "ask", arguments: { questions } }],
+    role: "assistant", content: [{ type: "toolCall", ...call }],
     api: "openai-responses", provider: "fixture", model: "fake", stopReason: "toolUse", timestamp: Date.now(),
     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
   });
+  return { session, before };
+}
+
+test("a discussion fork branches before the ask call while the question and its selections stay open", async (t) => {
+  const fixture = askFixture(t, "t1");
+  const { session, before } = askedSession({ id: "ask-call", name: "ask", arguments: { questions } });
   const forks: ForkRequest[] = [];
   let started!: () => void;
   const forkStarted = new Promise<void>((resolve) => { started = resolve; });
@@ -115,6 +136,34 @@ test("a discussion fork branches before the ask call while the question and its 
   assert.equal(forks[0].prompt, "Discuss this choice separately");
   assert.equal(forks[0].branchFromId, before, "the fork ends before the assistant message that asked");
   assert.match(notices.join("\n"), /Started the fork in t9/);
+});
+
+test("an ask from a codemode script forks before the codemode call", async (t) => {
+  const fixture = askFixture(t, "t1");
+  const { session, before } = askedSession({ id: "script-call", name: "codemode", arguments: { code: "await tools.ask({})" } });
+  const forks: ForkRequest[] = [];
+  fixture.bus.on(FORK_EVENT, (request: ForkRequest) => {
+    forks.push(request);
+    request.result = Promise.resolve({ terminal: "t9", sessionFile: "/tmp/fork.jsonl" });
+  });
+  let done!: (value: unknown) => void;
+  const ctx = {
+    hasUI: true, mode: "tui", sessionManager: session,
+    ui: {
+      editor: async () => "Discuss",
+      custom: (factory: FormFactory) => new Promise((resolve) => {
+        done = resolve;
+        const component = factory({ requestRender: () => undefined, terminal: { rows: 40 } }, THEME, new KeybindingsManager(TUI_KEYBINDINGS), resolve);
+        // A, B, Other, Fork.
+        for (let move = 0; move < 3; move++) component.handleInput(KEY.down);
+        component.handleInput(KEY.enter);
+      }),
+      notify: (text: string) => { if (text.startsWith("Started the fork")) done(undefined); },
+    },
+  };
+  await fixture.execute("script-call/1", { questions }, undefined, undefined, ctx, [{ toolName: "codemode", toolCallId: "script-call" }]);
+  assert.equal(forks.length, 1);
+  assert.equal(forks[0].branchFromId, before, "the fork ends before the assistant message that ran the script");
 });
 
 test("the form offers a fork only inside an hc terminal", async (t) => {

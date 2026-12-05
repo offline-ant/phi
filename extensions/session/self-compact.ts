@@ -1,7 +1,8 @@
 /**
  * Agent-triggered compaction with a verbatim handoff note.
  *
- * The agent calls `self_compact({note})` alone in its tool batch. The run ends,
+ * The agent calls `self_compact({note})` alone in its tool batch, or last in a codemode
+ * script that is alone in its batch; the handoff belongs to that model-issued call. The run ends,
  * Pi's native compaction runs once the session settles (normal summary prompt
  * plus a size-bounding focus, model, retention, and previous-summary chaining),
  * and the note is then delivered unchanged as the next message, which continues
@@ -15,6 +16,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { SELF_COMPACT_HANDOFF_EVENT, type SelfCompactHandoff } from "../../lib/events.ts";
+import { trackToolOrigins } from "../../lib/tool-origins.ts";
 
 export const SELF_COMPACT_TOOL = "self_compact";
 export const SELF_COMPACT_MESSAGE = "self-compact";
@@ -52,6 +54,7 @@ function toolCallsInLatestAssistant(ctx: ExtensionContext): string[] {
 
 export default function selfCompact(pi: ExtensionAPI) {
   let pending: PendingHandoff | undefined;
+  const origin = trackToolOrigins(pi);
 
   function fail(handoff: PendingHandoff, reason: string, report = true): void {
     if (pending !== handoff) return;
@@ -65,15 +68,14 @@ export default function selfCompact(pi: ExtensionAPI) {
   pi.registerTool({
     name: SELF_COMPACT_TOOL,
     label: "Self Compact",
-    // The handoff is keyed to a model-issued tool call alone in its batch.
-    exposure: "model-only",
     description:
-      "Compact your own context at a clean checkpoint. Call it as the only tool call in its batch. " +
+      "Compact your own context at a clean checkpoint. Call it as the only tool call in its batch, or as the last call of a codemode script " +
+      "that is the only tool call in its batch; compaction needs the run to end with that script's result. " +
       "The run ends, Pi's normal compaction summarizes older history while keeping recent messages, " +
       "and your note is then returned verbatim as the next message so you continue from it without a human prompt.",
     promptSnippet: "Compact your own context at a clean checkpoint, handing yourself a verbatim note",
     promptGuidelines: [
-      `Call ${SELF_COMPACT_TOOL} alone in its tool batch at a clean checkpoint when context usage is high or when asked to.`,
+      `Call ${SELF_COMPACT_TOOL} alone in its tool batch, or last in a codemode script alone in its batch, at a clean checkpoint when context usage is high or when asked to.`,
       COMPLETION_GUIDELINE,
       `A ${SELF_COMPACT_TOOL} note states the goal and user constraints, completed work with exact paths and commands, in-progress state, key decisions, verified results, and ends with the exact next action. Never list finished work as pending.`,
       `After a ${SELF_COMPACT_TOOL} handoff note arrives, continue only its unfinished next action; if the task is complete, report completion and stop.`,
@@ -91,13 +93,16 @@ export default function selfCompact(pi: ExtensionAPI) {
     async execute(toolCallId, params, signal, _onUpdate, ctx) {
       if (signal?.aborted) throw new Error("Self-compaction cancelled.");
       if (!params.note.trim()) throw new Error("note must not be blank.");
+      // A nested call hands off at its model-issued codemode call, whose result must end the run.
+      const issued = origin(toolCallId);
+      if (!issued) throw new Error(`Cannot identify the model-issued call behind ${SELF_COMPACT_TOOL}. Nothing was compacted.`);
       const batch = toolCallsInLatestAssistant(ctx);
-      if (batch.length !== 1 || batch[0] !== toolCallId) {
-        throw new Error(`${SELF_COMPACT_TOOL} must be the only tool call in its batch. Nothing was compacted; call it again alone.`);
+      if (batch.length !== 1 || batch[0] !== issued.toolCallId) {
+        throw new Error(`${SELF_COMPACT_TOOL}, or the codemode script calling it, must be the only tool call in its batch. Nothing was compacted; call it again alone.`);
       }
-      pending = { toolCallId, note: params.note, sessionId: ctx.sessionManager.getSessionId(), signal, compacting: false };
+      pending = { toolCallId: issued.toolCallId, note: params.note, sessionId: ctx.sessionManager.getSessionId(), signal, compacting: false };
       // Event listeners update worker state synchronously, before this tool terminates the run.
-      pi.events.emit(SELF_COMPACT_HANDOFF_EVENT, { state: "pending", toolCallId } satisfies SelfCompactHandoff);
+      pi.events.emit(SELF_COMPACT_HANDOFF_EVENT, { state: "pending", toolCallId: issued.toolCallId } satisfies SelfCompactHandoff);
       return {
         content: [{ type: "text", text: "Note saved. Stop now: compaction runs when this turn ends, then your note is returned verbatim." }],
         details: {},

@@ -197,5 +197,5 @@ test("worker tools refuse undeclared arguments and resume with rank", async () =
   assert.equal(microdo.parameters.properties.task.maxLength, undefined, "the microdo limit is not advertised");
   assert.equal(microdo.prepareArguments({ task: "x".repeat(256) }).task.length, 256);
   assert.throws(() => microdo.prepareArguments({ task: "x".repeat(257) }), /too long \(257 characters\).*use do/);
-  assert.equal(pi.state.tools.get("do").exposure, "model-only");
+  assert.equal(pi.state.tools.get("do").exposure, undefined, "codemode scripts may call worker tools by default");
 });

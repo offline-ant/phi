@@ -4,6 +4,7 @@ import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-wor
 import { Type, type Static } from "typebox";
 import { hcTerminals } from "../../lib/hc.ts";
 import { REMOTE_ENV } from "../../lib/remote.ts";
+import { trackToolOrigins } from "../../lib/tool-origins.ts";
 import { machineFor } from "./machine.ts";
 import { createCodemodeToggle, createModelLadder, formatLadder, lastRank, modelCliArgs, modelLabel, type ModelLadder } from "./models.ts";
 import { childEnvironment, requireHc } from "./place.ts";
@@ -108,19 +109,14 @@ function output(state: "finished" | "failed", result: WorkerResult, worker: Work
 export default function workerTools(pi: ExtensionAPI): void {
   let warned = false;
   let ladder: ModelLadder | null = null;
-  let codemodeEnabled = false;
-  // Nested (codemode) calls have no transcript entry: follow Pi's parent links to the model-issued call.
-  const origins = new Map<string, { toolName: string; toolCallId: string }>();
+  let codemodeEnabled = true;
+  const origin = trackToolOrigins(pi);
   pi.on("tool_call", (event, ctx) => {
     if ((WORKER_TOOLS as readonly string[]).includes(event.toolName) && !codemode.refresh(ctx) && event.parentToolCallId !== undefined) {
       return { block: true, reason: "Codemode delegation is disabled. Enable /codemode-delegate or call the worker tool directly." };
     }
-    const origin = event.parentToolCallId === undefined ? { toolName: event.toolName, toolCallId: event.toolCallId } : origins.get(event.parentToolCallId);
-    if (origin) origins.set(event.toolCallId, origin);
     return undefined;
   });
-  pi.on("tool_execution_end", (event) => { origins.delete(event.toolCallId); });
-  pi.on("agent_end", () => { origins.clear(); });
 
   const restoreWarning = (ctx: ExtensionContext): void => {
     warned = ctx.sessionManager.getBranch().some((entry) => entry.type === "custom" && entry.customType === CONTEXT_WARNING_ENTRY);
@@ -141,13 +137,13 @@ export default function workerTools(pi: ExtensionAPI): void {
     const title = workerTitle(params.task);
     let prepared;
     if (context === "inherit") {
-      const origin = origins.get(toolCallId);
-      if (!origin) throw new Error("Cannot identify the model-issued worker call.");
+      const issued = origin(toolCallId);
+      if (!issued) throw new Error("Cannot identify the model-issued worker call.");
       const parentSession = ctx.sessionManager.getSessionFile();
       if (!parentSession) throw new Error(`This session is not persisted; cannot start ${tool}.`);
       prepared = prepareSession({
         cwd, sessionDir, parentSession, entries: ctx.sessionManager.getEntries(),
-        leafId: preCallLeafId(ctx.sessionManager.getBranch(), origin.toolName, origin.toolCallId),
+        leafId: preCallLeafId(ctx.sessionManager.getBranch(), issued.toolName, issued.toolCallId),
         extra: (session) => workerEntries(session, { tool, context, parentSession, task: params.task }, title),
       });
     } else {
