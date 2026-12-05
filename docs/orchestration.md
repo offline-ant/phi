@@ -20,7 +20,8 @@ of the file and shell tools over SSH. Source: `extensions/orchestration/`, entry
 ## hc terminals phi starts
 
 Each carries labels: `phi` (`worker`, `panel` or `fork`), `phi.name` and
-`phi.parent` (the starting terminal). hc is the only registry: `/orchestration`
+`phi.parent` (the starting terminal); a worker also carries `phi.title`, the short display
+title phi makes from its task (also its session name). hc is the only registry: `/orchestration`
 lists this Pi's workers and forks and every panel. No terminal is `keep`, so hc's
 OSC 7577 resume after a core restart never brings one back.
 

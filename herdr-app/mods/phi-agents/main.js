@@ -1,5 +1,7 @@
 // phi: modified from Herdr app 0.1.20's shipped `agents` mod (Apache-2.0, see ../../LICENSE).
-// Changes: right-click on an agent with a pane opens phi-menu's agent menu (Fork, Rename, Close).
+// Changes: right-click on an agent with a pane opens phi-menu's agent menu (Fork, Rename, Close);
+// a sub-agent row without an hc name shows phi's `phi.title` label (a worker's task title), else
+// its `phi.name` label (a panel's name).
 
 // Agents in grouped or priority views; parents take their most urgent sub-agent's place.
 
@@ -212,7 +214,7 @@ export default class Agents extends View {
         .when(Boolean(l), el => el.border_l(1.5).border_color(t.input))
         .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
-      .child(div().flex_1().truncate().text_color(on ? t.foreground : t.muted).child(k.name || k.template || k.program?.name || k.address))
+      .child(div().flex_1().truncate().text_color(on ? t.foreground : t.muted).child(k.name || k.labels?.["phi.title"] || k.labels?.["phi.name"] || k.template || k.program?.name || k.address))
       .child(this.status(t, { status: st }, compact));
   }
 

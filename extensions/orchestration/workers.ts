@@ -22,6 +22,8 @@ export interface WorkerRecord {
   sessionFile: string;
   sessionId: string;
   cwd: string;
+  /** Display title from the task (workerTitle): the session name and the `phi.title` label. */
+  title: string;
   /** hc machine; absent: this one. */
   on?: string;
   /** PI_REMOTE of a worker on this machine: its tools run there over SSH. */
@@ -151,7 +153,7 @@ export default function workerTools(pi: ExtensionAPI): void {
     }
     await machine.writeText(prepared.sessionFile, prepared.text, signal);
     return {
-      name: `${tool}-${makeWorkerId()}`, tool, sessionFile: prepared.sessionFile, sessionId: prepared.sessionId, cwd, ...machine.on && { on: machine.on },
+      name: `${tool}-${makeWorkerId()}`, tool, sessionFile: prepared.sessionFile, sessionId: prepared.sessionId, cwd, title, ...machine.on && { on: machine.on },
       ...remote && { remote: formatRemoteLocation(remote) },
       args: modelCliArgs(model, thinkingLevel),
       model: { provider: model.provider, id: model.id }, thinkingLevel,
@@ -235,7 +237,7 @@ export default function workerTools(pi: ExtensionAPI): void {
             const request: WorkerRequest = { id, prompt, tools, model: worker.model, thinkingLevel: worker.thinkingLevel, resultPolicy: policy };
             await machine.writeText(artifact(artifactDir, "request.json"), JSON.stringify(request), signal);
             const result = await runWorkerResult({
-              hc, parent: terminal, machine, id, name: worker.name, cwd: worker.cwd, sessionFile: worker.sessionFile,
+              hc, parent: terminal, machine, id, name: worker.name, title: worker.title, cwd: worker.cwd, sessionFile: worker.sessionFile,
               args: worker.args, artifactDir, prompt,
               env: { ...childEnvironment(machine.on === undefined), ...worker.remote && { [REMOTE_ENV]: worker.remote } },
             }, {

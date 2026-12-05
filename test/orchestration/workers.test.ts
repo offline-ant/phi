@@ -77,6 +77,7 @@ test("do forks the conversation before its call, runs a worker in hc and returns
   assert.equal(run.rm, true);
   assert.equal(run.outlive_parent, false);
   assert.equal(run.labels.phi, "worker");
+  assert.equal(run.labels["phi.title"], "🔍 x");
   assert.equal(run.env.PI_NESTED, "1");
   const sessionFile = run.argv[run.argv.indexOf("--session") + 1];
   assert.deepEqual(run.argv.slice(0, 1), ["pi"]);
@@ -99,6 +100,7 @@ test("do forks the conversation before its call, runs a worker in hc and returns
   assert.equal(resumed.structuredContent.worker, name);
   const second = hc.calls.filter((call) => call.method === "terminal.run")[1].params;
   assert.equal(second.argv[second.argv.indexOf("--session") + 1], sessionFile);
+  assert.equal(second.labels["phi.title"], "🔍 x", "a resumed worker keeps its title");
   assert.match(second.argv.at(-1), /Continue your existing work/);
 });
 
@@ -173,7 +175,7 @@ test("a worker that exits without a result fails with its last reply; cancellati
   const run = async (signal?: AbortSignal) => {
     const artifactDir = tempDir("phi-worker-");
     fs.writeFileSync(artifact(artifactDir, "request.json"), JSON.stringify({ id: "r", prompt: "p", tools: [], model: { provider: "fx", id: "one" }, thinkingLevel: "off", resultPolicy: "brief" }));
-    return runWorker({ hc: hcClient(hc.socket), parent: "t1", machine: localMachine, id: "r", name: "do-x", cwd: dir, sessionFile, args: [], env: {}, artifactDir, prompt: "p" }, { signal });
+    return runWorker({ hc: hcClient(hc.socket), parent: "t1", machine: localMachine, id: "r", name: "do-x", title: "x", cwd: dir, sessionFile, args: [], env: {}, artifactDir, prompt: "p" }, { signal });
   };
   await assert.rejects(run(), /exited with code 0 before writing a result\.\nIts last reply:\npartial work/);
 

@@ -52,7 +52,7 @@ test("a real worker and panel in a disposable hc core", { skip: process.env.REAL
   const request: WorkerRequest = { id: "real", prompt, tools: ["read"], model: { provider: "fx", id: "one" }, thinkingLevel: "off", resultPolicy: "retrospective" };
   fs.writeFileSync(artifact(artifactDir, "request.json"), JSON.stringify(request));
   const result = await withEnv({ PHI_PI: piCli }, () => runWorker({
-    hc, parent, machine: localMachine, id: "real", name: "delegate-real", cwd, sessionFile: prepared.sessionFile,
+    hc, parent, machine: localMachine, id: "real", name: "delegate-real", title: "Real", cwd, sessionFile: prepared.sessionFile,
     args: ["--provider", "fx", "--model", "one", "--thinking", "off", "--offline", "--no-extensions",
       "-e", path.join(root, "test/orchestration/faux.ts"), "-e", path.join(root, "extensions/orchestration/index.ts")],
     env: { PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1" }, artifactDir, prompt,

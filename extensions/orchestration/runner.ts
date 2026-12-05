@@ -89,6 +89,8 @@ export interface WorkerRun {
   machine: Machine;
   id: string;
   name: string;
+  /** Display title, labelled `phi.title` for viewers such as the Herdr app. */
+  title: string;
   cwd: string;
   sessionFile: string;
   /** Pi's arguments after the session: model, thinking and context options. */
@@ -155,6 +157,7 @@ export async function runWorker(run: WorkerRun, options: { signal?: AbortSignal;
     hc, parent: run.parent, machine, kind: "worker", name: run.name, cwd: run.cwd, outlive: false, rm: true,
     argv: [...piCommand(machine), "--session", run.sessionFile, ...run.args, run.prompt],
     env: { ...run.env, [WORKER_ENV]: run.artifactDir },
+    extraLabels: { "phi.title": run.title },
   });
   ownTerminal(hc, terminal);
   const files = [artifact(run.artifactDir, "result.json"), artifact(run.artifactDir, "status.json")];

@@ -8,7 +8,7 @@ made from its shipped `main` layout and `tabs` and `pane` mods (Herdr app 0.1.18
 |---|---|
 | `layouts/phi.json` | Herdr's `main` layout with `phi-tabs` as the tab bar, `phi-pane` as the pane header, `phi-spaces` as the spaces list, `phi-agents` as the agents list, `phi-chrome` as the sidebar's top bar and footer, `phi-menu` as the pane right-click menu, and only the Files side panel (no Changes) |
 | `mods/phi-spaces/` | Herdr's `spaces` list without the "Spaces +" header and this computer's group while another machine is known ([below](#this-computers-spaces)); right-click opens `phi-menu` |
-| `mods/phi-agents/` | Herdr's `agents` list; right-click on an agent opens `phi-menu`'s agent menu ([below](#fork)) |
+| `mods/phi-agents/` | Herdr's `agents` list; right-click on an agent opens `phi-menu`'s agent menu ([below](#fork)); sub-agent rows show a phi worker's task title (`phi.title`) or a panel's name (`phi.name`) instead of the program |
 | `mods/phi-menu/` | Herdr's context menus without the worktree items, with Fork for Pi agents ([below](#fork)) |
 | `mods/phi-new-menu/` | Herdr's new menu (terminal, agents, new space) without the worktree items |
 | `mods/phi-chrome/` | Herdr's `workspace-chrome` with a monitor button before the sidebar toggle that shows or hides them |
