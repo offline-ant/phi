@@ -1,4 +1,4 @@
-// phi orchestration: workers (do, microdo), panels, wait and fork-here, all in hc
+// phi orchestration: workers (do), panels, wait and fork-here, all in hc
 // terminals; the worker side activates itself in a Pi started as a worker. Under PI_REMOTE the file and
 // shell tools run over SSH (remote.ts).
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";

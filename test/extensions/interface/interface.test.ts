@@ -15,7 +15,7 @@ import { Type } from "typebox";
 import interfaceArea, { PREAMBLE } from "../../../extensions/interface/index.ts";
 import { recordedInterface } from "../../../lib/interface.ts";
 
-const SELECTION = ["read", "bash", "edit", "write", "do", "finish", "panel-start", "codemode"];
+const SELECTION = ["read", "bash", "edit", "write", "do", "finish", "dev-search", "codemode"];
 const finish = (code: string, id: string) => fauxAssistantMessage(fauxToolCall("code", { code }, { id }), { stopReason: "toolUse" });
 
 /**
@@ -44,7 +44,7 @@ async function fixture(t: TestContext, steps: AssistantMessage[], options: { fla
       async execute() { return { content: [{ type: "text", text: "ending" }], details: {}, terminate: true }; },
     });
     pi.registerTool({
-      name: "panel-start", label: "panel-start", description: "Start a panel.", parameters: Type.Object({}),
+      name: "dev-search", label: "dev-search", description: "Search, as an MCP tool with a hyphen.", parameters: Type.Object({}),
       async execute() { return { content: [{ type: "text", text: "started" }], details: {} }; },
     });
     pi.on("input", () => { pi.setActiveTools(SELECTION); });
@@ -108,7 +108,7 @@ test("a new session is minimal: bash and code, the short preamble, and descripti
   assert.doesNotMatch(system, /<rules>|DO-GUIDELINE/);
   const code = tools.get("code")!;
   assert.match(code.description, /Tools: .*\bdo\b/);
-  assert.match(code.description, /\bpanel_start\b/, "tools are listed by their script names");
+  assert.match(code.description, /\bdev_search\b/, "tools are listed by their script names");
   assert.doesNotMatch(code.description, /codemode,|Nested tools:/);
 
   const result = JSON.stringify(second!.messages.find((message) => message.role === "toolResult"));

@@ -174,7 +174,7 @@ test("a worker that exits without a result fails with its last reply; cancellati
   t.after(() => hc.close());
   const run = async (signal?: AbortSignal) => {
     const artifactDir = tempDir("phi-worker-");
-    fs.writeFileSync(artifact(artifactDir, "request.json"), JSON.stringify({ id: "r", prompt: "p", tools: [], model: { provider: "fx", id: "one" }, thinkingLevel: "off", resultPolicy: "brief" }));
+    fs.writeFileSync(artifact(artifactDir, "request.json"), JSON.stringify({ id: "r", prompt: "p", tools: [], model: { provider: "fx", id: "one" }, thinkingLevel: "off" }));
     return runWorker({ hc: hcClient(hc.socket), parent: "t1", machine: localMachine, id: "r", name: "do-x", title: "x", cwd: dir, sessionFile, args: [], env: {}, artifactDir, prompt: "p" }, { signal });
   };
   await assert.rejects(run(), /exited with code 0 before writing a result\.\nIts last reply:\npartial work/);
@@ -195,11 +195,6 @@ test("worker tools refuse undeclared arguments, folder without fresh, and resume
   assert.throws(() => tool.prepareArguments({ task: "x", folder: "y" }), /folder needs fresh/);
   assert.equal(tool.prepareArguments({ task: "x", fresh: true, folder: "y" }).folder, "y");
   assert.throws(() => tool.prepareArguments({ task: "x", resume: "do-a", fresh: true }), /cannot be combined/);
-  assert.throws(() => pi.state.tools.get("microdo").prepareArguments({ task: "x", fresh: true }), /does not accept 'fresh'/);
-  assert.equal(pi.state.tools.get("delegate"), undefined, "do with fresh replaces delegate");
-  const microdo = pi.state.tools.get("microdo");
-  assert.equal(microdo.parameters.properties.task.maxLength, undefined, "the microdo limit is not advertised");
-  assert.equal(microdo.prepareArguments({ task: "x".repeat(256) }).task.length, 256);
-  assert.throws(() => microdo.prepareArguments({ task: "x".repeat(257) }), /too long \(257 characters\).*use do/);
+  assert.deepEqual([...pi.state.tools.keys()], ["do"], "do with fresh replaces delegate and microdo");
   assert.equal(pi.state.tools.get("do").exposure, undefined, "codemode scripts may call worker tools by default");
 });

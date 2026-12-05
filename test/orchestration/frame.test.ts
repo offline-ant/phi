@@ -8,10 +8,10 @@ import { fakeContext, fakePi, tempDir, withEnv } from "./fakes.ts";
 
 const reply = (text: string, stopReason = "stop") => ({ role: "assistant", content: [{ type: "text", text }], stopReason });
 
-async function startedWorker(policy: WorkerRequest["resultPolicy"]) {
+async function startedWorker() {
   const dir = tempDir("phi-worker-");
-  const prompt = workerPrompt(policy, "Task:\n\ncheck it");
-  const request: WorkerRequest = { id: "r1", prompt, tools: ["bash", "read", "do", "missing"], model: { provider: "fx", id: "two" }, thinkingLevel: "low", resultPolicy: policy };
+  const prompt = workerPrompt("Task:\n\ncheck it");
+  const request: WorkerRequest = { id: "r1", prompt, tools: ["bash", "read", "do", "missing"], model: { provider: "fx", id: "two" }, thinkingLevel: "low" };
   fs.writeFileSync(artifact(dir, "request.json"), JSON.stringify(request));
   const pi = fakePi();
   const ctx = fakeContext({ cwd: dir });
@@ -25,7 +25,7 @@ async function startedWorker(policy: WorkerRequest["resultPolicy"]) {
 const result = (dir: string) => JSON.parse(fs.readFileSync(artifact(dir, "result.json"), "utf8"));
 
 test("a worker applies its request at the first prompt, then saves result and retrospective", async () => {
-  const { dir, pi, ctx } = await startedWorker("retrospective");
+  const { dir, pi, ctx } = await startedWorker();
   assert.deepEqual(pi.state.active, ["bash", "read", "do"], "the parent's tool order, without unknown tools");
   assert.equal((pi.state.model as { id: string }).id, "two");
   assert.equal(pi.state.thinking, "low");
@@ -49,13 +49,8 @@ test("a worker applies its request at the first prompt, then saves result and re
   assert.equal(JSON.parse(fs.readFileSync(artifact(dir, "status.json"), "utf8")).state, "closed");
 });
 
-test("a brief worker finishes on its reply; a failed run waits for a human, who can continue or return", async () => {
-  const brief = await startedWorker("brief");
-  await brief.pi.emit("agent_end", { messages: [reply("done.")] }, brief.ctx);
-  assert.equal(result(brief.dir).result, "done.");
-  assert.equal(result(brief.dir).retrospective, undefined);
-
-  const { dir, pi, ctx } = await startedWorker("retrospective");
+test("a failed run waits for a human, who can continue or return", async () => {
+  const { dir, pi, ctx } = await startedWorker();
   await pi.emit("message_end", { message: reply("halfway") }, ctx);
   await pi.emit("agent_end", { messages: [{ role: "assistant", content: [], stopReason: "error", errorMessage: "quota exceeded" }] }, ctx);
   await pi.emit("agent_settled", {}, ctx);

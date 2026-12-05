@@ -186,7 +186,7 @@ export function createCodemodeToggle(pi: ExtensionAPI, changed: (enabled: boolea
   }
 
   pi.registerCommand("codemode-delegate", {
-    description: "Toggle whether codemode scripts may call do and microdo, or set on/off/status (saved globally; on by default)",
+    description: "Toggle whether codemode scripts may call do, or set on/off/status (saved globally; on by default)",
     getArgumentCompletions: (prefix) => ["on", "off", "status"].filter((value) => value.startsWith(prefix)).map((value) => ({ value, label: value })),
     async handler(args, ctx) {
       refresh(ctx);

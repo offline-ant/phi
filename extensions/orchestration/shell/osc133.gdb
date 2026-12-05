@@ -1,7 +1,7 @@
 # OSC 133 prompt marks for gdb.
 #
 # Marks command end (D) and prompt start (A) before gdb's prompt and input end
-# (B) after it, so terminals and Pi's panel-send/wait tools can tell when a typed
+# (B) after it, so terminals and Pi's panel_send/wait tools can tell when a typed
 # gdb command has finished, including `run`/`continue` until the program stops.
 # gdb cannot report command failures or command starts, so D carries no exit
 # status and no C is emitted. Load it with `gdb -x <this file>` or `source` it

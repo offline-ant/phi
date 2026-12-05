@@ -33,17 +33,17 @@
  * - Only triggers when the pipeline feeding `tail` builds, checks, or tests: a
  *   command named `build…`/`check…`/`test…`, or a `build`/`check`/`test` argument
  *   (also `build:prod` and similar script names).
- * - The command is blocked once (in bash, panel-start, and panel-send alike) and
+ * - The command is blocked once (in bash, panel_start, and panel_send alike) and
  *   never rewritten; the suggested retry drops only the `| tail …` segment and
  *   keeps its redirections, so `cmd | tail -5 > log` suggests `cmd > log`.
  *
  * Sleep lint:
  * - a local `sleep` of 6 seconds or more, or any `sleep` inside a shell loop
- *   (polling), in bash or panel-send: always blocked. Agents should react when
+ *   (polling), in bash or panel_send: always blocked. Agents should react when
  *   something is ready with the `wait` tool instead of guessing a duration.
  * - Scripts of local `bash|sh|dash|zsh|fish -c '…'`, also behind wrappers such as
  *   `timeout 300`, `env X=1`, or `nice -n 5`, are checked by the same rules.
- * - `sleep` after `ssh` and in panel-start commands (servers and watchers may
+ * - `sleep` after `ssh` and in panel_start commands (servers and watchers may
  *   legitimately pace themselves) is ignored.
  *
  * File rewrite reminder:
@@ -53,7 +53,7 @@
  *   Only `edit` and `write` report lint results. The state is in memory: a new
  *   session runtime starts a new chat.
  *
- * Covers bash, panel-start, and panel-send tool calls.
+ * Covers bash, panel_start, and panel_send tool calls.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -74,7 +74,7 @@ const SLEEP_NOTE =
   "Do not sleep to wait for builds, servers, panels, or processes. Use the `wait` tool, which returns as soon as " +
   "something is ready: wait({panel, match?, timeoutSeconds}) for panel output, its shell prompt, or exit; " +
   "wait({file, match, timeoutSeconds}) for a log line; wait({pid, timeoutSeconds}) for a process. " +
-  "Start long-running commands with panel-start, or run them in bash with output to a log file.";
+  "Start long-running commands with panel_start, or run them in bash with output to a log file.";
 const PI_LAUNCH_NOTE =
   "Direct ephemeral or print-mode Pi launches (`--no-session`, `-p`, `--print`) are not allowed. " +
   "Use `do` for agent work. If this is a workaround for an orchestration failure or denied spawning, " +
@@ -149,8 +149,8 @@ type ShellInvocation = {
  */
 function extractCommand(event: { toolName: string; input: unknown }): string | undefined {
   if (event.toolName === "bash") return (event.input as Partial<BashInput> | undefined)?.command;
-  if (event.toolName === "panel-start") return (event.input as Partial<PanelStartInput> | undefined)?.command;
-  if (event.toolName === "panel-send") return (event.input as Partial<PanelSendInput> | undefined)?.text;
+  if (event.toolName === "panel_start") return (event.input as Partial<PanelStartInput> | undefined)?.command;
+  if (event.toolName === "panel_send") return (event.input as Partial<PanelSendInput> | undefined)?.text;
   return undefined;
 }
 
@@ -523,8 +523,8 @@ export default function (pi: ExtensionAPI) {
       };
     }
 
-    // sleep — always block in commands the agent waits on; panel-start commands run on their own.
-    if (linted && event.toolName !== "panel-start" && hasBlockedSleep(command)) {
+    // sleep — always block in commands the agent waits on; panel_start commands run on their own.
+    if (linted && event.toolName !== "panel_start" && hasBlockedSleep(command)) {
       return {
         block: true,
         reason: `Blocked: \`sleep\` in ${event.toolName} command: ${command}. ${SLEEP_NOTE}`,

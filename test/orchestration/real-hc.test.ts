@@ -48,8 +48,8 @@ test("a real worker and panel in a disposable hc core", { skip: process.env.REAL
   fs.mkdirSync(path.dirname(prepared.sessionFile), { recursive: true });
   fs.writeFileSync(prepared.sessionFile, prepared.text);
   const artifactDir = tempDir("phi-worker-");
-  const prompt = workerPrompt("retrospective", "Task:\n\nsay hello");
-  const request: WorkerRequest = { id: "real", prompt, tools: ["read"], model: { provider: "fx", id: "one" }, thinkingLevel: "off", resultPolicy: "retrospective" };
+  const prompt = workerPrompt("Task:\n\nsay hello");
+  const request: WorkerRequest = { id: "real", prompt, tools: ["read"], model: { provider: "fx", id: "one" }, thinkingLevel: "off" };
   fs.writeFileSync(artifact(artifactDir, "request.json"), JSON.stringify(request));
   const result = await withEnv({ PHI_PI: piCli }, () => runWorker({
     hc, parent, machine: localMachine, id: "real", name: "do-real", title: "Real", cwd, sessionFile: prepared.sessionFile,
@@ -69,15 +69,15 @@ test("a real worker and panel in a disposable hc core", { skip: process.env.REAL
   const ctx = fakeContext({ cwd });
   const tool = (name: string, params: unknown) => pi.state.tools.get(name).execute("id", params, undefined, undefined, ctx);
   await withEnv({ HC_TERMINAL_ID: parent, HC_TERMINAL_SOCKET: socket }, async () => {
-    const started = await tool("panel-start", { name: "sh", command: `exec bash --noprofile --rcfile ${PROMPT_INTEGRATION.bash} -i` });
+    const started = await tool("panel_start", { name: "sh", command: `exec bash --noprofile --rcfile ${PROMPT_INTEGRATION.bash} -i` });
     await tool("wait", { panel: "sh", timeoutSeconds: 15 });
-    const sent = await tool("panel-send", { name: "sh", text: "echo real-$((1+1)); exit 7" });
+    const sent = await tool("panel_send", { name: "sh", text: "echo real-$((1+1)); exit 7" });
     assert.ok(["finished", "exited"].includes(sent.structuredContent.state), sent.content[0].text);
     assert.match(sent.structuredContent.output, /real-2/);
     const waited = await tool("wait", { panel: "sh", timeoutSeconds: 15 });
     assert.equal(waited.structuredContent.state, "exited");
     assert.equal(waited.structuredContent.exit_code, 7);
-    await tool("panel-close", { name: "sh" });
+    await tool("panel_close", { name: "sh" });
     assert.equal(await hcTerminal(hc, started.structuredContent.terminal), undefined);
   });
 

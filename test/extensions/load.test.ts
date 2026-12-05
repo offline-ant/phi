@@ -15,7 +15,7 @@ test("each area loads as TypeScript through Pi and registers its tools and comma
   const loader = new DefaultResourceLoader({
     cwd: directory, agentDir: join(directory, "agent"),
     settingsManager: SettingsManager.inMemory({
-      packages: [{ source: ROOT, extensions: AREAS.map((area) => `extensions/${area}/index.ts`), skills: ["skills/saved-sessions"] }],
+      packages: [{ source: ROOT, extensions: AREAS.map((area) => `extensions/${area}/index.ts`), skills: ["skills/agents"] }],
     }),
     noPromptTemplates: true, noThemes: true, noContextFiles: true,
   });
@@ -29,5 +29,5 @@ test("each area loads as TypeScript through Pi and registers its tools and comma
   for (const command of ["tools", "cwd", "vim", "copy-quote", "git-commit", "worktree", "init-agents-md", "exec-lints", "new-workboard", "document-flow-review"]) {
     assert.ok(commands.has(command), command);
   }
-  assert.ok(loader.getSkills().skills.some((skill) => skill.name === "saved-sessions"));
+  assert.ok(loader.getSkills().skills.some((skill) => skill.name === "agents"));
 });

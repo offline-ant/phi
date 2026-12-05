@@ -37,7 +37,7 @@ if (import.meta.main) {
     const matches = await searchSessions(positionals[0], { all: values.all, cwd: process.cwd(), sessionDir: sessionDir ? path.resolve(sessionDir) : undefined });
     console.log(JSON.stringify(matches));
   } catch (error) {
-    console.error(`saved-sessions: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`agents: ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;
   }
 }

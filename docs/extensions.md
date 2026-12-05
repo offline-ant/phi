@@ -17,8 +17,8 @@ option needs an hc terminal and phi's orchestration. Tests:
 | `document-flow-review` | `document_flow_review` (inactive by default) | `/document-flow-review` |
 | `interface` | `code` | The minimal (default) or full interface, `--interface`; `mapi` |
 
-The [`saved-sessions`](../skills/saved-sessions/SKILL.md) skill finds saved
-conversations and reopens one in a new hc terminal.
+The [`agents`](../skills/agents/SKILL.md) skill reads, waits for and messages
+other live agents through hc, and finds and reopens saved conversations.
 
 ## Contracts with other areas
 
@@ -42,7 +42,7 @@ orchestration:
 - Session entry `phi:interface` (`{mode}`, [`lib/interface.ts`](../lib/interface.ts)):
   the interface the branch runs. Workers record their parent's.
 
-`exec-lints` also inspects orchestration's `panel-start` and `panel-send`
+`exec-lints` also inspects orchestration's `panel_start` and `panel_send`
 commands and points to its `wait` and `do` tools.
 
 ## ask
@@ -73,12 +73,12 @@ Codemode scripts may call `ask`.
   script is checked in the environment `uv` selects for it; unresolved imports
   explain how to expose them), `shellcheck` for shell scripts. The `edit`
   guideline steers file changes away from bash.
-- `/exec-lints` toggles command lints on `bash`, `panel-start` and
-  `panel-send`:
+- `/exec-lints` toggles command lints on `bash`, `panel_start` and
+  `panel_send`:
   - git and pipe-tail guards;
   - the first standalone local `grep` is blocked once in favor of `rg`;
   - a local `sleep` of 6 seconds or more, or any `sleep` in a shell loop, is
-    blocked in favor of the `wait` tool (not in `panel-start`);
+    blocked in favor of the `wait` tool (not in `panel_start`);
   - the first command per chat that rewrites a file with inline Python,
     `sed -i`, `perl -i` or a `cat`/`tee` heredoc is blocked with a reminder to
     use `edit` or `write`; later ones pass;

@@ -8,12 +8,12 @@ speaker and notifications to every machine its hc core reaches.
 
 | Area | What it gives | Docs |
 |---|---|---|
-| Orchestration | `do` (from this conversation or `fresh`) and `microdo` workers; shell panels; `wait`; `/fork-here`; `/orchestration` | [docs/orchestration.md](docs/orchestration.md) |
+| Orchestration | `do` workers (from this conversation or `fresh`); shell panels; `wait`; `/fork-here`; `/orchestration` | [docs/orchestration.md](docs/orchestration.md) |
 | Extensions | `ask`, bash and lint safety, `/tools`, prompt history, self-compact, snippets, `/git-commit`, `/worktree`, `AGENTS.d`, `/init-agents-md`, workboard, document-flow review; the minimal (default) or full interface and `mapi` | [docs/extensions.md](docs/extensions.md) |
 | Browser | `browser`, `web_fetch`, `web_search`, `web_read` on Chromium or Firefox, shared named tabs, snapshots | [docs/browser.md](docs/browser.md) |
 | Sound | dictation, `/speak` and the `speak` tool, `pi-sound` | [docs/sound.md](docs/sound.md) |
 | Desktop | `phi share`, `phi app`, `phi install-app`; the Herdr app layout with the usage chip and the dictation button | [docs/desktop.md](docs/desktop.md), [herdr-app/README.md](herdr-app/README.md) |
-| Skills | `peer-agents` (other agents through hc), `saved-sessions` (find and reopen a conversation) | `skills/` |
+| Skills | `agents` (other live agents through hc; find and reopen saved conversations) | `skills/` |
 
 ## Install (agents' user)
 

@@ -66,7 +66,7 @@ function present(tool: ToolDefinition): ToolDefinition {
 
 function presentLoadout(loadout: ToolLoadout): ToolLoadoutChanges {
   // Script tools are model-only, so neither code nor codemode is callable.
-  // Listed as scripts call them: `tools.panel_start`, not `tools.panel-start` (a subtraction).
+  // Listed as scripts call them: an MCP tool `dev-search` is `tools.dev_search` (`tools.dev-search` is a subtraction).
   const names = loadout.callable.filter((tool) => loadout.getExposure(tool.name) !== "deferred").map((tool) => scriptName(tool.name));
   const deferred = loadout.registered.some((tool) => loadout.getExposure(tool.name) === "deferred");
   const listing = `Tools: ${names.join(", ")}.${deferred ? " `await searchTools(query)` finds MCP tools, which are not listed." : ""}`;

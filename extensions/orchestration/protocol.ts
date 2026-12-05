@@ -7,8 +7,8 @@ export const WORKER_ENV = "PHI_WORKER";
 export const NESTING_ENV = "PI_NESTED";
 export const MAX_NESTING_DEPTH = 4;
 
-export const WORKER_TOOLS = ["do", "microdo"] as const;
-export type WorkerTool = (typeof WORKER_TOOLS)[number];
+/** The tool that starts workers. */
+export const WORKER_TOOL = "do";
 /** What a worker starts from: the parent's conversation, or the project's instructions (`do({fresh: true})`). */
 export type WorkerContext = "inherit" | "project";
 
@@ -23,8 +23,6 @@ export interface WorkerRequest {
   tools: string[];
   model: { provider: string; id: string };
   thinkingLevel: ThinkingLevel;
-  /** Brief requests finish on the main result; ordinary ones add a retrospective. */
-  resultPolicy: "brief" | "retrospective";
 }
 
 /** Something a human did in the worker, and how many model messages it had sent by then. */
@@ -57,11 +55,6 @@ export interface WorkerStatus {
 export const artifact = (dir: string, name: "request.json" | "result.json" | "status.json" | "result.md" | "retrospective.md"): string => `${dir}/${name}`;
 
 const MAIN_PROMPT = "Complete the worker task and return only the parent-facing result or blocker.";
-const BRIEF_PROMPT = [
-  "Complete this bounded task autonomously to the best of your ability using the inherited conversation and available tools.",
-  "Stay within scope; report a blocker rather than guessing missing requirements. Do not forward the whole assignment to another worker.",
-  "Return only the parent-facing report, at most three sentences covering the outcome, verification, and any blocker.",
-].join("\n");
 export const RETROSPECTIVE_PROMPT = [
   "The main result has already been saved for the parent. Do not repeat it, do not continue the task, and do not call tools.",
   "Return only substantial observations you noticed outside the task, or important details not included in the main result, that are worth preserving.",
@@ -71,8 +64,8 @@ export const SCOPE_RULE =
   "The task's scope is the requirement. Simplicity rules govern what you add beyond it, not what was asked for: do not narrow a requested general design because it has few or no current consumers. Raise a narrower alternative only if it removes substantial mechanism, as one line after doing the task as asked.";
 
 /** The worker's first prompt. It starts with a letter, so Pi's CLI never reads it as a flag or `@file`. */
-export function workerPrompt(policy: WorkerRequest["resultPolicy"], body: string): string {
-  return `${policy === "brief" ? BRIEF_PROMPT : MAIN_PROMPT}\n\n${body}`;
+export function workerPrompt(body: string): string {
+  return `${MAIN_PROMPT}\n\n${body}`;
 }
 
 export const makeWorkerId = (): string => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -84,8 +77,7 @@ export function parseRequest(raw: string): WorkerRequest {
   if (!isRecord(value) || typeof value.id !== "string" || typeof value.prompt !== "string"
     || !Array.isArray(value.tools) || !value.tools.every((tool) => typeof tool === "string")
     || !isRecord(value.model) || typeof value.model.provider !== "string" || typeof value.model.id !== "string"
-    || typeof value.thinkingLevel !== "string" || !THINKING_LEVELS.includes(value.thinkingLevel)
-    || (value.resultPolicy !== "brief" && value.resultPolicy !== "retrospective")) throw new Error("Invalid worker request");
+    || typeof value.thinkingLevel !== "string" || !THINKING_LEVELS.includes(value.thinkingLevel)) throw new Error("Invalid worker request");
   return value as unknown as WorkerRequest;
 }
 

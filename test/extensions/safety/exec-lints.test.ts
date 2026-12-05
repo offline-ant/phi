@@ -16,16 +16,16 @@ function lints(): { handle: Handler; newTurn: () => Promise<unknown> } {
 
 test("execution lints inspect neutral panel commands and text, not keys", async () => {
   const { handle } = lints();
-  assert.equal((await handle({ toolName: "panel-start", input: { name: "test", command: "git restore src" } }))?.block, true);
-  assert.equal((await handle({ toolName: "panel-send", input: { name: "test", text: "git restore src" } }))?.block, true);
-  assert.equal(await handle({ toolName: "panel-send", input: { name: "test", keys: ["ctrl+c"] } }), undefined);
+  assert.equal((await handle({ toolName: "panel_start", input: { name: "test", command: "git restore src" } }))?.block, true);
+  assert.equal((await handle({ toolName: "panel_send", input: { name: "test", text: "git restore src" } }))?.block, true);
+  assert.equal(await handle({ toolName: "panel_send", input: { name: "test", keys: ["ctrl+c"] } }), undefined);
 });
 
 test("ephemeral and print-mode Pi launches are always blocked with orchestration recovery guidance", async () => {
   const { handle, newTurn } = lints();
-  for (const toolName of ["bash", "panel-start", "panel-send"]) {
+  for (const toolName of ["bash", "panel_start", "panel_send"]) {
     for (const command of ["pi --no-session", "pi -p 'implement the plan'", "pi --print 'review'"]) {
-      const input = toolName === "panel-send" ? { name: "p", text: command } : { name: "p", command };
+      const input = toolName === "panel_send" ? { name: "p", text: command } : { name: "p", command };
       for (let attempt = 0; attempt < 3; attempt++) {
         const result = await handle({ toolName, input });
         assert.equal(result?.block, true, `${toolName}: ${command}`);
@@ -33,7 +33,7 @@ test("ephemeral and print-mode Pi launches are always blocked with orchestration
         assert.match(result!.reason!, /Use `do` for agent work/);
         assert.match(result!.reason!, /`ask`/);
         assert.match(result!.reason!, /orchestration.*fail|spawn.*denied/i);
-        assert.deepEqual(input, toolName === "panel-send" ? { name: "p", text: command } : { name: "p", command });
+        assert.deepEqual(input, toolName === "panel_send" ? { name: "p", text: command } : { name: "p", command });
         if (attempt === 1) await newTurn();
       }
     }
@@ -88,7 +88,7 @@ test("commands of 120 characters or more skip every lint except the git guards, 
     assert.equal((await handle({ toolName: "bash", input: { command: command.padEnd(119) } }))?.block, true, command);
     assert.equal(await handle({ toolName: "bash", input: { command: long(command) } }), undefined, command);
   }
-  assert.equal(await handle({ toolName: "panel-send", input: { name: "p", text: long("sleep 60") } }), undefined);
+  assert.equal(await handle({ toolName: "panel_send", input: { name: "p", text: long("sleep 60") } }), undefined);
   for (const command of ["git restore src", "git checkout main", "git stash"]) {
     assert.equal((await handle({ toolName: "bash", input: { command: long(command) } }))?.block, true, command);
   }
@@ -106,7 +106,7 @@ test("standalone local grep is blocked once in favor of rg; pipeline filters, re
   for (const command of ["ps aux | grep node", "ssh host 'grep -rn foo /etc'", "ssh host grep foo /etc/hosts", "rg -n foo src"]) {
     assert.equal(await bash(command), undefined, command);
   }
-  assert.equal(await handle({ toolName: "panel-send", input: { name: "p", text: "grep foo x" } }), undefined);
+  assert.equal(await handle({ toolName: "panel_send", input: { name: "p", text: "grep foo x" } }), undefined);
 });
 
 test("a trailing pipe tail on build output is blocked once and never rewritten, keeping its redirections in the suggestion", async () => {
@@ -114,7 +114,7 @@ test("a trailing pipe tail on build output is blocked once and never rewritten, 
   // The real case: silently stripping `| tail …` also dropped `> s1-big.log`.
   const command = "cd /sn/lace && CARGO_TARGET_DIR=/x timeout 600 cargo test -p lace --lib foo -- --ignored 2>&1 | tail -15 > /b/s1.log";
   const input = { name: "big-gen", command };
-  const result = await handle({ toolName: "panel-start", input });
+  const result = await handle({ toolName: "panel_start", input });
   assert.equal(result?.block, true);
   assert.equal(input.command, command);
   assert.equal(/Re-run without the pipe tail: `(.*)`$/s.exec(result!.reason!)?.[1],
@@ -125,12 +125,12 @@ test("a trailing pipe tail on build output is blocked once and never rewritten, 
 
   const suggestion = async (toolName: string, text: string) => {
     await newTurn();
-    const input = toolName === "panel-send" ? { name: "p", text } : { name: "p", command: text };
+    const input = toolName === "panel_send" ? { name: "p", text } : { name: "p", command: text };
     const blocked = await handle({ toolName, input });
     return blocked?.block ? /Re-run without the pipe tail: `(.*)`$/s.exec(blocked.reason!)?.[1] : undefined;
   };
   assert.equal(await suggestion("bash", "npm run check | tail -10"), "npm run check");
-  assert.equal(await suggestion("panel-send", "cargo build --release 2>&1 | grep -v warn | tail -n 20 2>/dev/null"), "cargo build --release 2>&1 | grep -v warn 2>/dev/null");
+  assert.equal(await suggestion("panel_send", "cargo build --release 2>&1 | grep -v warn | tail -n 20 2>/dev/null"), "cargo build --release 2>&1 | grep -v warn 2>/dev/null");
   assert.equal(await suggestion("bash", "(make check | tail -5)"), "(make check )");
   assert.equal(await suggestion("bash", "./build.sh &>log.txt | tail -3 >>'out file'"), "./build.sh &>log.txt >>'out file'");
   assert.equal(await suggestion("bash", "npm run build:prod | tail -3"), "npm run build:prod");
@@ -183,7 +183,7 @@ test("the first file rewrite in bash gets one reminder per chat, at any length, 
   ]) {
     assert.equal(await lints().handle({ toolName: "bash", input: { command } }), undefined, command);
   }
-  const panel = await lints().handle({ toolName: "panel-send", input: { name: "p", text: "sed -i s/a/b/ a.py" } });
+  const panel = await lints().handle({ toolName: "panel_send", input: { name: "p", text: "sed -i s/a/b/ a.py" } });
   assert.equal(panel, undefined);
 });
 
@@ -209,7 +209,7 @@ test("sleeping to wait is blocked in favor of the wait tool, short pauses and re
     assert.equal(result?.block, true, command);
     assert.match(result!.reason!, /Use the `wait` tool/);
   }
-  assert.equal((await handle({ toolName: "panel-send", input: { name: "p", text: "sleep 60" } }))?.block, true);
+  assert.equal((await handle({ toolName: "panel_send", input: { name: "p", text: "sleep 60" } }))?.block, true);
   for (const command of [
     "sleep 1; echo ok",
     "sleep 0.2",
@@ -225,5 +225,5 @@ test("sleeping to wait is blocked in favor of the wait tool, short pauses and re
   ]) {
     assert.equal(await bash(command), undefined, command);
   }
-  assert.equal(await handle({ toolName: "panel-start", input: { name: "p", command: "while true; do date; sleep 60; done" } }), undefined);
+  assert.equal(await handle({ toolName: "panel_start", input: { name: "p", command: "while true; do date; sleep 60; done" } }), undefined);
 });

@@ -1,7 +1,7 @@
 # Orchestration
 
-Workers (`do`, `microdo`), shell panels (`panel-start`,
-`panel-read`, `panel-send`, `panel-close`), `wait` and `/fork-here`, all as
+Workers (`do`), shell panels (`panel_start`,
+`panel_read`, `panel_send`, `panel_close`), `wait` and `/fork-here`, all as
 [hc](https://herdr.dev/core/) terminals, and [remote execution](#remote-execution-over-ssh-pi_remote)
 of the file and shell tools over SSH. Source: `extensions/orchestration/`, entry
 `index.ts`; hc client: `lib/hc.ts`.
@@ -28,7 +28,7 @@ OSC 7577 resume after a core restart never brings one back.
 | Kind | Started with | Ends |
 |---|---|---|
 | worker | `parent`, `no_notify`, `rm` | when its result is written (it shuts itself down), when the call is cancelled, or with its parent's program |
-| panel | `parent`, `no_notify` | with its parent's program, or `panel-close` (which also removes the record) |
+| panel | `parent`, `no_notify` | with its parent's program, or `panel_close` (which also removes the record) |
 | fork | the starting terminal's own `parent` (none: `no_parent`), its `herdr.space` label, `no_notify`, `rm`, `outlive_parent` | when its user quits it |
 
 hc parents live on one core: a terminal on another machine has none. This Pi ends
@@ -39,16 +39,13 @@ reason `quit`); a crashed Pi leaves them running (`hc ls`, `hc kill`).
 
 `do({task, fresh?, folder?, resume?, on?, rank?})` continues from the conversation as it stood
 before the calling assistant message, in the current directory; with `fresh` it
-starts blank with the project instructions of `folder` (default: the current one). `microdo({task})`
-does the same and reports in at most three sentences without a retrospective; a
-task over 256 characters fails with a pointer to `do` (the limit is not shown to
-the model).
+starts blank with the project instructions of `folder` (default: the current one).
 Calls of one batch run concurrently. Workers get this Pi's active tools in the same
 order plus `do`, its model and thinking level (or a ranked model), so an inheriting
 worker's first request extends the parent's and can reuse its prompt cache.
 
-- **Launch.** The parent writes the worker's session file (a branch copy for
-  `do`/`microdo`, with Pi's own header and file naming, in this session's custom
+- **Launch.** The parent writes the worker's session file (a branch copy unless
+  `fresh`, with Pi's own header and file naming, in this session's custom
   session directory or the worker cwd's default one) and `request.json` in a new
   artifact directory, both on the worker's machine. It starts
   `pi --session <file> --provider … --model … --thinking … <first prompt>`; the
@@ -59,15 +56,14 @@ worker's first request extends the parent's and can reuse its prompt cache.
   hc builds a terminal's environment from the core's, not the caller's.
 - **Worker side** (`frame.ts`, active only with `PHI_WORKER`). When the first
   prompt arrives it applies the request's model, thinking and tools. Its final
-  reply is the result; ordinary requests then answer a retrospective prompt.
+  reply is the result; the worker then answers a retrospective prompt.
   `result.json` (written once), `result.md` and `retrospective.md` follow, and the
   worker shuts down. `status.json` says `running`, `retrospective`, `waiting` or
   `closed`. A run that ends in an error or abort, including provider quota or a
   human interrupt, makes the worker **wait for you**: type a message in it to
   continue, or `/worker-return [text]` to hand back now. Everything a human types
   reaches the parent as positioned user guidance before the result. A first
-  action that delegates gets a one-time forwarding warning (an ordinary worker
-  may start with `microdo`).
+  action that calls `do` gets a one-time forwarding warning.
 - **Parent side** (`runner.ts`). It polls `result.json` and `status.json` each
   second (one `machine.exec` there), the terminal's state every two seconds, and
   publishes progress every five seconds: waiting for you, a dialog (hc status
@@ -85,27 +81,27 @@ worker's first request extends the parent's and can reuse its prompt cache.
   Scripts (`code`, `codemode`) may call the worker tools; nested calls fork before the outer
   model-issued call. `/codemode-delegate off` makes them model-only by saving
   `{"enabled": false}` in `codemode-delegate.json`; `on` removes the file.
-- **Context warning.** Above 90% context the first `do`/`microdo` on a branch is
+- **Context warning.** Above 90% context the first `do` without `fresh` on a branch is
   not started and suggests `do` with `fresh`; retrying proceeds.
 
 ## Panels and wait
 
-`panel-start({name, command, folder?, on?})` runs `command` in a bash login shell
+`panel_start({name, command, folder?, on?})` runs `command` in a bash login shell
 (sh without bash) under `script`, which appends every byte to a capture log on
 the panel's machine (`$TMPDIR/phi-panel-*/output.log`, removed on close). Names
-match `^[a-z][a-z0-9_-]{0,31}$` and stay reserved until `panel-close`, also after
+match `^[a-z][a-z0-9_-]{0,31}$` and stay reserved until `panel_close`, also after
 the command exits. hc labels hold the log path and the shared wait cursor, so
-every session continues where the last `panel-send` or `wait` result ended.
+every session continues where the last `panel_send` or `wait` result ended.
 
 Prompt detection uses OSC 133 marks in the log (also through ssh): `A` prompt
 start, `B` input end, `C` command start (fish adds its command line), `D;<status>`
 command end. fish 4 emits them; bash and fish 3 source
 `extensions/orchestration/shell/osc133.bash` / `osc133.fish`; gdb loads
-`osc133.gdb`. Copy these files to other machines. `panel-send` text pastes and
+`osc133.gdb`. Copy these files to other machines. `panel_send` text pastes and
 presses Enter (hc waits out a person's draft); at a marked prompt it returns the
 command's output and exit status within five seconds, else what came so far
 (`running`). Keys use hc's names (`enter`, `esc`, `ctrl+c`, …). A panel running an
-agent hc reports status for (such as Pi) needs no marks: `panel-send` records its
+agent hc reports status for (such as Pi) needs no marks: `panel_send` records its
 finished-turn count (label `phi.turn`), and `wait` returns when a later turn ends
 or the agent blocks. Input reaching another unmarked program returns a warning,
 also as a notification, once per panel and program.
@@ -169,7 +165,7 @@ there. `PI_REMOTE` is read at startup: changing the target needs a new Pi.
   execution: tools fail with the SSH error, the prompt says the host is
   unavailable, and the footer status shows `SSH <target> unavailable` instead of
   `SSH <destination>:<dir>/`. A later call reconnects.
-- **Children** (`remote-session.ts`): workers without `on` (`do`, `microdo`),
+- **Children** (`remote-session.ts`): workers without `on` (`do`),
   `/fork-here` forks and their recovery commands inherit the
   target. hc builds a terminal's environment from the core's, so the parent
   passes `PI_REMOTE=<destination>:<absolute dir>/` explicitly; a fresh `do` or
@@ -177,9 +173,9 @@ there. `PI_REMOTE` is read at startup: changing the target needs a new Pi.
   child's Pi starts in this Pi's local directory. Workers record the target
   (`phi:worker` `remote`) and `do({resume})` restores it. Workers with `on` run
   Pi on that hc machine with local tools there, without the target.
-- **Panels:** without `on`, `panel-start` runs
+- **Panels:** without `on`, `panel_start` runs
   `ssh -t <destination> 'cd <dir> && exec bash -l -c <command>'` under the local
-  capture, so `panel-send` and `wait` follow the remote shell's OSC 133 marks;
+  capture, so `panel_send` and `wait` follow the remote shell's OSC 133 marks;
   `folder` is remote. Panels with `on` are unchanged.
 - **Resume:** the branch records `phi:remote` `{target}` entries; resuming one
   without `PI_REMOTE` warns that tools now run locally.

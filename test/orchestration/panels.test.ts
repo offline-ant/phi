@@ -57,32 +57,32 @@ test("panels run a marked shell: send returns a command's output and status, wai
   const ctx = fakeContext({ cwd: dir });
   const tool = (name: string, params: unknown) => pi.state.tools.get(name).execute("id", params, undefined, undefined, ctx);
   await withEnv({ HC_TERMINAL_ID: "t1", HC_TERMINAL_SOCKET: hc.socket }, async () => {
-    const started = await tool("panel-start", { name: "sh", command: `exec bash --noprofile --rcfile ${PROMPT_INTEGRATION.bash} -i` });
+    const started = await tool("panel_start", { name: "sh", command: `exec bash --noprofile --rcfile ${PROMPT_INTEGRATION.bash} -i` });
     assert.equal(started.structuredContent.terminal, "t2");
     const run = hc.calls.find((call) => call.method === "terminal.run")!.params;
     assert.deepEqual([run.parent, run.outlive_parent, run.rm, run.labels.phi, run.labels["phi.name"]], ["t1", false, false, "panel", "sh"]);
-    await assert.rejects(tool("panel-start", { name: "sh", command: "true" }), /already exists/);
+    await assert.rejects(tool("panel_start", { name: "sh", command: "true" }), /already exists/);
 
     const idle = await tool("wait", { panel: "sh", timeoutSeconds: 10 });
     assert.ok(["idle", "prompt"].includes(idle.structuredContent.state), idle.content[0].text);
 
-    const sent = await tool("panel-send", { name: "sh", text: "echo one; echo two; false" });
+    const sent = await tool("panel_send", { name: "sh", text: "echo one; echo two; false" });
     assert.equal(sent.structuredContent.state, "finished", sent.content[0].text);
     assert.equal(sent.structuredContent.output, "one\ntwo");
     assert.equal(sent.structuredContent.exit_code, 1);
 
-    const running = await tool("panel-send", { name: "sh", text: "sleep 2.5; echo late" });
+    const running = await tool("panel_send", { name: "sh", text: "sleep 2.5; echo late" });
     assert.equal(running.structuredContent.state, "running", "longer than the follow window");
     const waited = await tool("wait", { panel: "sh", match: "^late$", timeoutSeconds: 10 });
     assert.equal(waited.structuredContent.state, "matched");
 
-    const read = await tool("panel-read", { name: "sh", lines: 50 });
+    const read = await tool("panel_read", { name: "sh", lines: 50 });
     assert.match(read.structuredContent.output, /late/);
 
     const log = fake.terminals.get("t2")!.record.labels["phi.log"];
-    await tool("panel-close", { name: "sh" });
+    await tool("panel_close", { name: "sh" });
     assert.equal(fs.existsSync(log), false, "the capture log is removed");
-    await assert.rejects(tool("panel-read", { name: "sh" }), /No panel named 'sh'/);
+    await assert.rejects(tool("panel_read", { name: "sh" }), /No panel named 'sh'/);
   });
 });
 
@@ -101,10 +101,10 @@ test("unmarked input warns once per panel and program; an agent panel needs no m
   const ctx = { ...fakeContext({ cwd: dir, notifications }), hasUI: true };
   const tool = (name: string, params: unknown) => pi.state.tools.get(name).execute("id", params, undefined, undefined, ctx);
   await withEnv({ HC_TERMINAL_ID: "t1", HC_TERMINAL_SOCKET: hc.socket }, async () => {
-    await tool("panel-start", { name: "agent", command: "exec cat" });
-    const first = await tool("panel-send", { name: "agent", text: "one" });
+    await tool("panel_start", { name: "agent", command: "exec cat" });
+    const first = await tool("panel_send", { name: "agent", text: "one" });
     assert.match(first.structuredContent.warning, /no OSC 133 prompt marks/);
-    const second = await tool("panel-send", { name: "agent", text: "two" });
+    const second = await tool("panel_send", { name: "agent", text: "two" });
     assert.equal(second.structuredContent.warning, undefined, "the warning is given once");
     assert.equal(notifications.length, 1);
 
@@ -113,7 +113,7 @@ test("unmarked input warns once per panel and program; an agent panel needs no m
     Object.assign(record, { status: { app: "pi", state: "idle" }, turn: 3 });
     assert.equal((await tool("wait", { panel: "agent", timeoutSeconds: 5 })).structuredContent.state, "turn", "an idle agent answers at once");
 
-    const sent = await tool("panel-send", { name: "agent", text: "review it" });
+    const sent = await tool("panel_send", { name: "agent", text: "review it" });
     assert.equal(sent.structuredContent.warning, undefined, sent.content[0].text);
     assert.equal(notifications.length, 1);
     assert.equal(record.labels["phi.turn"], "3");
@@ -141,15 +141,15 @@ test("a remote session's panel runs its command on the SSH host, in a remote fol
   const ctx = fakeContext({ cwd: local });
   const tool = (name: string, params: unknown) => pi.state.tools.get(name).execute("id", params, undefined, undefined, ctx);
   await withEnv({ HC_TERMINAL_ID: "t1", HC_TERMINAL_SOCKET: hc.socket }, async () => {
-    const started = await tool("panel-start", { name: "rem", command: "pwd", folder: "sub" });
+    const started = await tool("panel_start", { name: "rem", command: "pwd", folder: "sub" });
     assert.deepEqual([started.structuredContent.cwd, started.structuredContent.remote], [`${project}/sub`, `box:${project}/sub/`]);
     const run = hc.calls.find((call) => call.method === "terminal.run")!.params;
     assert.equal(run.cwd, local, "the local terminal starts in this session's directory");
     assert.equal((await tool("wait", { panel: "rem", timeoutSeconds: 10 })).structuredContent.state, "exited");
-    const read = await tool("panel-read", { name: "rem" });
+    const read = await tool("panel_read", { name: "rem" });
     assert.match(read.structuredContent.output, new RegExp(`${project}/sub`));
     assert.ok(stub.scripts().some(({ destination, script }) => destination === "box" && script.includes("exec bash -l -c 'pwd'")));
-    await tool("panel-close", { name: "rem" });
+    await tool("panel_close", { name: "rem" });
   });
 });
 
@@ -163,11 +163,11 @@ test("an exited panel refuses input and reports its exit code", { timeout: 20_00
   const ctx = fakeContext({ cwd: tempDir() });
   const tool = (name: string, params: unknown) => pi.state.tools.get(name).execute("id", params, undefined, undefined, ctx);
   await withEnv({ HC_TERMINAL_ID: "t1", HC_TERMINAL_SOCKET: hc.socket }, async () => {
-    await tool("panel-start", { name: "job", command: "echo working; exit 3" });
+    await tool("panel_start", { name: "job", command: "echo working; exit 3" });
     const waited = await tool("wait", { panel: "job", timeoutSeconds: 10 });
     assert.equal(waited.structuredContent.state, "exited");
     assert.equal(waited.structuredContent.exit_code, 3);
-    await assert.rejects(tool("panel-send", { name: "job", text: "x" }), /exited with status 3/);
-    await tool("panel-close", { name: "job" });
+    await assert.rejects(tool("panel_send", { name: "job", text: "x" }), /exited with status 3/);
+    await tool("panel_close", { name: "job" });
   });
 });

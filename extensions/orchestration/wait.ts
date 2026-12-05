@@ -51,10 +51,10 @@ export default function waitTool(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "wait",
     label: "Wait",
-    description: "Wait until a panel, log file, or process is ready instead of sleeping. Returns at the first of: a line matching `match` (JavaScript regex) in new output; a panel's shell or gdb returning to its prompt; an agent in a panel (one hc reports status for, such as Pi) ending the turn panel-send started; the panel's or pid's process exiting; or timeoutSeconds. "
+    description: "Wait until a panel, log file, or process is ready instead of sleeping. Returns at the first of: a line matching `match` (JavaScript regex) in new output; a panel's shell or gdb returning to its prompt; an agent in a panel (one hc reports status for, such as Pi) ending the turn panel_send started; the panel's or pid's process exiting; or timeoutSeconds. "
       + "Returns the new output and the outcome; a timeout is a result, not an error. A panel already idle at its prompt answers at once. "
-      + "For a panel, new output is what no earlier panel-send or wait result returned. "
-      + "A shell or gdb in a panel is seen back at its prompt only through OSC 133 marks (see panel-start). "
+      + "For a panel, new output is what no earlier panel_send or wait result returned. "
+      + "A shell or gdb in a panel is seen back at its prompt only through OSC 133 marks (see panel_start). "
       + "For a file (on this machine), only text appended after the call counts and `match` is required.",
     promptSnippet: "Wait for panel output, shell prompts, process exit, or log lines, instead of sleep",
     promptGuidelines: ["Never run sleep to wait for builds, servers, or panels; use wait so you continue as soon as the result is ready."],
@@ -176,13 +176,13 @@ export default function waitTool(pi: ExtensionAPI): void {
       // Lines scanned past a match stay pending for the next wait.
       if (panel && hc) await saveCursor(hc, panel, stop);
       const elapsedMs = Date.now() - startedAt;
-      // Right after panel-send, drop the echoed line as panel-send does.
+      // Right after panel_send, drop the echoed line as panel_send does.
       const text = !log ? "" : input !== undefined ? await commandOutput(log, input, stop, signal) : await outputSince(log, start <= stop ? start : 0, stop, signal);
       const { content: output, truncated } = truncateTail(text);
       const reporting = outcome.kind === "timeout" && panel && !regex && !agentPanel
         ? await promptReporting(log!, await logSize(log!, signal), panel.input, signal) : undefined;
       const warning = reporting && reporting.kind !== "prompt"
-        ? "No OSC 133 prompt marks were seen, so wait without match ends only at an exit or the timeout (see panel-start)." : undefined;
+        ? "No OSC 133 prompt marks were seen, so wait without match ends only at an exit or the timeout (see panel_start)." : undefined;
       const status = "status" in outcome ? outcome.status : undefined;
       return {
         content: [{ type: "text", text: [output, truncated ? "Output truncated to its last lines." : undefined, `${describe(outcome)} after ${duration(elapsedMs)}.`, warning].filter(Boolean).join("\n\n") }],

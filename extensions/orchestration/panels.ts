@@ -1,4 +1,4 @@
-// panel-start/read/send/close: named shell terminals in hc, here or on an added machine. hc keeps the
+// panel_start/read/send/close: named shell terminals in hc, here or on an added machine. hc keeps the
 // record: labels hold the name, the capture log and the shared wait cursor. A panel ends with the Pi that
 // started it (hc does it here; this Pi does it on other machines when it quits).
 import { setTimeout as delay } from "node:timers/promises";
@@ -30,7 +30,7 @@ export interface Panel {
   terminal: HcTerminal;
   /** Output before this offset was already returned. */
   cursor: number;
-  /** Log size when text was last typed with panel-send. */
+  /** Log size when text was last typed with panel_send. */
   input?: number;
   /** For a panel running an agent hc reports status for: its finished turns when text was last typed. */
   turn?: number;
@@ -140,11 +140,11 @@ export default function panelTools(pi: ExtensionAPI, commandGraceMs = COMMAND_GR
   const notified = new Set<string>();
 
   pi.registerTool({
-    name: "panel-start",
+    name: "panel_start",
     label: "Start Panel",
     description: "Start a long-running command in a named hc terminal panel: a server, watcher, or interactive program. The command runs in a bash login shell (sh without bash). "
-      + "The panel ends when this Pi quits. After its command exits, its output stays readable and its name reserved until panel-close, but it accepts no more input. "
-      + `To run several commands in sequence, start an interactive shell or gdb that reports its prompt with OSC 133 marks (\`fish\` 4+, or \`bash --rcfile ${PROMPT_INTEGRATION.bash} -i\`); panel-send then returns each command's output and exit status, and wait sees it finish. ${PROMPT_INTEGRATION_HINT} `
+      + "The panel ends when this Pi quits. After its command exits, its output stays readable and its name reserved until panel_close, but it accepts no more input. "
+      + `To run several commands in sequence, start an interactive shell or gdb that reports its prompt with OSC 133 marks (\`fish\` 4+, or \`bash --rcfile ${PROMPT_INTEGRATION.bash} -i\`); panel_send then returns each command's output and exit status, and wait sees it finish. ${PROMPT_INTEGRATION_HINT} `
       + "Use built-in bash for ordinary foreground commands. Use wait, never sleep, to react when its output, shell prompt, or exit is ready. With `on`, it runs on that hc machine and `folder` is a path there. Without `on`, when this session's tools run on an SSH host, the command runs there through `ssh -t` and `folder` is a path there. Returns the panel name.",
     parameters: Type.Object({
       name: nameSchema,
@@ -153,7 +153,7 @@ export default function panelTools(pi: ExtensionAPI, commandGraceMs = COMMAND_GR
       on: Type.Optional(Type.String({ minLength: 1, description: "hc machine to run it on (hc machine ls). Default: this machine." })),
     }),
     outputSchema: Type.Object({ ...panelFields, cwd: Type.String(), on: Type.Optional(Type.String()), remote: Type.Optional(Type.String({ description: "SSH target the command runs on." })) }),
-    renderCall: (args) => renderCall("panel-start", args as Record<string, unknown>),
+    renderCall: (args) => renderCall("panel_start", args as Record<string, unknown>),
     async execute(_id, params, signal, _onUpdate, ctx) {
       const { hc, terminal } = requireHc();
       const name = validateName(params.name);
@@ -188,7 +188,7 @@ export default function panelTools(pi: ExtensionAPI, commandGraceMs = COMMAND_GR
   });
 
   pi.registerTool({
-    name: "panel-read",
+    name: "panel_read",
     label: "Read Panel",
     description: `Read the screen and history of a panel, including one whose process has exited. Defaults to ${DEFAULT_LINES} lines, bounded to ${DEFAULT_MAX_LINES} lines or 50KB. Reads are repeatable snapshots, not an incremental log.`,
     parameters: Type.Object({ name: nameSchema, lines: Type.Optional(Type.Integer({ minimum: 1, maximum: DEFAULT_MAX_LINES })) }),
@@ -196,7 +196,7 @@ export default function panelTools(pi: ExtensionAPI, commandGraceMs = COMMAND_GR
       output: Type.String(), truncated: Type.Boolean(),
       state: Type.Union([Type.Literal("running"), Type.Literal("idle"), Type.Literal("exited")]), ...panelFields,
     }),
-    renderCall: (args) => renderCall("panel-read", args as Record<string, unknown>),
+    renderCall: (args) => renderCall("panel_read", args as Record<string, unknown>),
     async execute(_id, params, signal) {
       const { hc } = requireHc();
       const panel = await requirePanel(hc, params.name, signal);
@@ -215,11 +215,11 @@ export default function panelTools(pi: ExtensionAPI, commandGraceMs = COMMAND_GR
   });
 
   pi.registerTool({
-    name: "panel-send",
+    name: "panel_send",
     label: "Send to Panel",
     description: "Type a line of text (pasted, then Enter) or press keys (hc names: enter, esc, tab, up, ctrl+c, …) in a panel, then return the output since that input. Supply exactly one of text or keys. A panel whose command has exited accepts no input. "
-      + `Text typed at a shell or gdb prompt with OSC 133 marks (see panel-start; also over ssh) returns that command's whole output (and a shell's exit status) when it finishes within ${commandGraceMs / 1000} seconds; a longer command returns its output so far and is still running, so follow it with wait. `
-      + "Keys and input to a running program return the output after a short settle; use panel-read for the screen of a full-screen program. Text sent to an agent hc reports status for (such as Pi) needs no prompt marks: wait follows its turn. Text sent anywhere else returns a warning, once per panel and program: wait without match cannot see it finish.",
+      + `Text typed at a shell or gdb prompt with OSC 133 marks (see panel_start; also over ssh) returns that command's whole output (and a shell's exit status) when it finishes within ${commandGraceMs / 1000} seconds; a longer command returns its output so far and is still running, so follow it with wait. `
+      + "Keys and input to a running program return the output after a short settle; use panel_read for the screen of a full-screen program. Text sent to an agent hc reports status for (such as Pi) needs no prompt marks: wait follows its turn. Text sent anywhere else returns a warning, once per panel and program: wait without match cannot see it finish.",
     parameters: Type.Object({
       name: nameSchema,
       text: Type.Optional(Type.String()),
@@ -232,7 +232,7 @@ export default function panelTools(pi: ExtensionAPI, commandGraceMs = COMMAND_GR
       }),
       exit_code: Type.Optional(Type.Integer()), wall_time_seconds: Type.Number(), warning: Type.Optional(Type.String()), ...panelFields,
     }),
-    renderCall: (args) => renderCall("panel-send", args as Record<string, unknown>),
+    renderCall: (args) => renderCall("panel_send", args as Record<string, unknown>),
     async execute(_id, params, signal, _onUpdate, ctx) {
       if ((params.text === undefined) === (params.keys === undefined)) throw new Error("Supply exactly one of text or keys.");
       const { hc } = requireHc();
@@ -240,7 +240,7 @@ export default function panelTools(pi: ExtensionAPI, commandGraceMs = COMMAND_GR
       const state = await panelState(hc, panel, signal);
       if (!state.live) {
         throw new Error(`The command of panel '${panel.name}' exited${state.exitCode !== undefined ? ` with status ${state.exitCode}` : ""}; input would reach nothing. `
-          + "Read its final output with panel-read, then close it and start a new panel. To run several commands in sequence, start a panel whose command is an interactive shell.");
+          + "Read its final output with panel_read, then close it and start a new panel. To run several commands in sequence, start a panel whose command is an interactive shell.");
       }
       const log = panel.log;
       const before = await logSize(log, signal);
@@ -308,11 +308,11 @@ export default function panelTools(pi: ExtensionAPI, commandGraceMs = COMMAND_GR
   });
 
   pi.registerTool({
-    name: "panel-close",
+    name: "panel_close",
     label: "Close Panel",
     description: "End a panel's program, forget its terminal and capture log, and release its name.",
     parameters: Type.Object({ name: nameSchema }),
-    renderCall: (args) => renderCall("panel-close", args as Record<string, unknown>),
+    renderCall: (args) => renderCall("panel_close", args as Record<string, unknown>),
     async execute(_id, params, signal) {
       const { hc } = requireHc();
       const name = validateName(params.name);

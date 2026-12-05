@@ -59,7 +59,7 @@ function fakeSession(branch: unknown[], savedDefault?: unknown): FakeSession {
   const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
   const session: FakeSession = {
     active: undefined,
-    registered: ["read", "ask", "do", "microdo", "codemode", "tool_search"],
+    registered: ["read", "ask", "do", "wait", "codemode", "tool_search"],
     branch,
     emit: async (event) => {
       await handlers.get(event)?.({}, { cwd: "/tmp", sessionManager: { getBranch: () => session.branch } });
@@ -92,30 +92,30 @@ async function startSession(branch: unknown[], savedDefault?: unknown): Promise<
   }
 }
 
-test("without a saved selection, normal defaults including microdo stay active", async () => {
+test("without a saved selection, normal defaults including wait stay active", async () => {
   const session = fakeSession([]);
   try {
-    session.active = ["read", "do", "microdo"];
+    session.active = ["read", "do", "wait"];
     await session.emit("session_start");
     await session.emit("input");
-    assert.deepEqual(session.active, ["read", "do", "microdo"]);
+    assert.deepEqual(session.active, ["read", "do", "wait"]);
   } finally {
     session.dispose();
   }
 });
 
-test("saved defaults apply exactly, including whether microdo is selected", async () => {
+test("saved defaults apply exactly, including whether wait is selected", async () => {
   assert.deepEqual(await startSession([], { enabledTools: ["read", "do"] }), ["read", "do"]);
-  assert.deepEqual(await startSession([], { enabledTools: ["read", "microdo"] }), ["read", "microdo"]);
+  assert.deepEqual(await startSession([], { enabledTools: ["read", "wait"] }), ["read", "wait"]);
 });
 
-test("branch selections override saved defaults exactly for microdo", async () => {
+test("branch selections override saved defaults exactly for wait", async () => {
   assert.deepEqual(await startSession([
     { type: "custom", customType: TOOL_SELECTION_ENTRY, data: { enabledTools: ["read", "do"] } },
-  ], { enabledTools: ["read", "microdo"] }), ["read", "do"]);
+  ], { enabledTools: ["read", "wait"] }), ["read", "do"]);
   assert.deepEqual(await startSession([
-    { type: "custom", customType: TOOL_SELECTION_ENTRY, data: { enabledTools: ["read", "microdo"] } },
-  ], { enabledTools: ["read", "do"] }), ["read", "microdo"]);
+    { type: "custom", customType: TOOL_SELECTION_ENTRY, data: { enabledTools: ["read", "wait"] } },
+  ], { enabledTools: ["read", "do"] }), ["read", "wait"]);
 });
 
 test("a fork that releases inherited worker control restores exact available tools", async () => {

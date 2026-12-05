@@ -4,9 +4,8 @@
 import * as fs from "node:fs";
 import type { AgentEndEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { ERROR_CLAIM_EVENT, ERROR_CONTINUE_EVENT, SELF_COMPACT_HANDOFF_EVENT, type ErrorClaim, type ErrorContinue, type SelfCompactHandoff } from "../../lib/events.ts";
-import { artifact, parseRequest, RETROSPECTIVE_PROMPT, WORKER_ENV, formatRetryTime, type WorkerGuidance, type WorkerRequest, type WorkerResult, type WorkerStatus } from "./protocol.ts";
+import { artifact, parseRequest, RETROSPECTIVE_PROMPT, WORKER_ENV, WORKER_TOOL, formatRetryTime, type WorkerGuidance, type WorkerRequest, type WorkerResult, type WorkerStatus } from "./protocol.ts";
 
-const SUBWORKER_TOOLS = new Set(["do", "microdo"]);
 // Public provider hooks, see docs/orchestration.md.
 const RECOVERY_POLICY_EVENT = "pi-provider:recovery-policy";
 const RECOVERY_STATUS_EVENT = "pi-provider:recovery-status";
@@ -174,8 +173,8 @@ export default function workerFrame(pi: ExtensionAPI): void {
   pi.on("tool_call", async (event) => {
     if (!active || active.phase !== "result" || active.tookAction) return undefined;
     active.tookAction = true;
-    // An ordinary worker may offload a small side task at once; a microdo worker may not.
-    if (SUBWORKER_TOOLS.has(event.toolName) && (event.toolName !== "microdo" || active.request.resultPolicy === "brief")) {
+    // A worker's first action is not to forward its whole assignment to another worker.
+    if (event.toolName === WORKER_TOOL) {
       return { block: true, reason: FORWARDING_WARNING };
     }
     return undefined;
@@ -213,7 +212,6 @@ export default function workerFrame(pi: ExtensionAPI): void {
     if (message.stopReason !== "stop") return complete(current, failureText(message), true);
     const result = assistantText(message);
     if (!result) return complete(current, "Worker stopped without final result text.", true);
-    if (current.request.resultPolicy === "brief") return complete(current, result);
     current.mainResult = result;
     current.phase = "retrospective";
     publishRecoveryPolicy();

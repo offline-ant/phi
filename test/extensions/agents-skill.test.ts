@@ -6,7 +6,7 @@ import * as path from "node:path";
 import test from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 
-const SCRIPT = path.resolve(import.meta.dirname, "../../skills/saved-sessions/search.ts");
+const SCRIPT = path.resolve(import.meta.dirname, "../../skills/agents/search.ts");
 
 function save(archive: string, cwd: string, text: string, name?: string): string {
   const session = SessionManager.create(cwd, archive);
