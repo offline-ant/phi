@@ -193,6 +193,9 @@ test("worker tools refuse undeclared arguments and resume with rank", async () =
   const tool = pi.state.tools.get("do");
   assert.throws(() => tool.prepareArguments({ task: "x", rank: 1 }), /Configure \/delegate-models/);
   assert.throws(() => tool.prepareArguments({ task: "x", folder: "y" }), /does not accept 'folder'/);
-  assert.equal(pi.state.tools.get("microdo").parameters.properties.task.maxLength, 40);
+  const microdo = pi.state.tools.get("microdo");
+  assert.equal(microdo.parameters.properties.task.maxLength, undefined, "the microdo limit is not advertised");
+  assert.equal(microdo.prepareArguments({ task: "x".repeat(256) }).task.length, 256);
+  assert.throws(() => microdo.prepareArguments({ task: "x".repeat(257) }), /too long \(257 characters\).*use do/);
   assert.equal(pi.state.tools.get("do").exposure, "model-only");
 });

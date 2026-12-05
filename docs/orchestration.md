@@ -39,8 +39,9 @@ reason `quit`); a crashed Pi leaves them running (`hc ls`, `hc kill`).
 
 `do({task, resume?, on?, rank?})` continues from the conversation as it stood
 before the calling assistant message, in the current directory. `microdo({task})`
-(at most 40 characters) does the same and reports in at most three sentences
-without a retrospective. `delegate({task, folder?, on?, rank?})` starts blank with
+does the same and reports in at most three sentences without a retrospective; a
+task over 256 characters fails with a pointer to `do` (the limit is not shown to
+the model). `delegate({task, folder?, on?, rank?})` starts blank with
 the folder's project instructions.
 Calls of one batch run concurrently. Workers get this Pi's active tools in the same
 order plus `do`, its model and thinking level (or a ranked model), so an inheriting

@@ -43,7 +43,7 @@ const doParams = Type.Object({
   on: onParam,
 }, { additionalProperties: false });
 const microdoParams = Type.Object({
-  task: Type.String({ minLength: 1, maxLength: 40, description: "Short action and target; use the inherited context instead of writing a handoff brief." }),
+  task: Type.String({ minLength: 1, description: "Short action and target. The worker is a fork that already knows this conversation, so skip the handoff brief." }),
 }, { additionalProperties: false });
 const delegateParams = Type.Object({
   task: Type.String({ minLength: 1, description: "Complete brief: requirements, relevant context, and desired result." }),
@@ -68,22 +68,24 @@ type Params = { task: string; resume?: string; folder?: string; on?: string; ran
 const GUIDANCE: Record<WorkerTool, { label: string; description: string; snippet: string; guideline?: string }> = {
   do: {
     label: "Do",
-    description: "Execute part of the current task with this conversation's context. Give a brief goal; don't investigate merely to prepare the handoff. Prefer do for non-trivial work. Pass resume to continue a stopped worker.",
-    snippet: "Execute part of the current task with the conversation's context (preferred)",
+    description: "Execute part of the current task with this conversation's context. Give a brief goal; don't investigate merely to prepare the handoff. Pass resume to continue a stopped worker.",
+    snippet: "Execute part of the current task with the conversation's context",
     guideline: "Prefer do for non-trivial investigation, verification, review, and implementation within the current task. Give a brief goal; use delegate only occasionally for large, fully specified standalone assignments. Handle trivial work directly, except small, self-contained side tasks suited to microdo.",
   },
   microdo: {
     label: "Microdo",
-    description: "Complete a small, self-contained side task with this conversation's context. Give only a short action and target (maximum 40 characters). Waits for completion; returns at most three sentences without a retrospective.",
+    description: "Complete a small, self-contained side task in a fork of this conversation. The worker knows everything you know, so give only a short action and target. Waits for completion; returns at most three sentences without a retrospective.",
     snippet: "Offload a small side task with a short action and target",
     guideline: "Use microdo immediately for a small, self-contained side task discovered during other work. Give only a short action and target; rely on inherited context rather than composing a handoff brief. Do not forward the whole assignment or use microdo when missing requirements need a longer explanation.",
   },
   delegate: {
     label: "Delegate",
-    description: "Assign a large standalone task using the target directory's project instructions, without this conversation. Give a complete brief. Rarely needed; prefer do.",
-    snippet: "Assign a large standalone task with a complete brief (rare; prefer do)",
+    description: "Assign a large standalone task using the target directory's project instructions, without this conversation. Give a complete brief.",
+    snippet: "Assign a large standalone task with a complete brief",
   },
 };
+// Not advertised to the model: an over-long microdo fails and points at do.
+const MICRODO_MAX_TASK = 256;
 const CONCURRENCY = "Batch independent do, microdo, and delegate calls; they run concurrently. Wait for results before dependent reads, edits, or checks. Workers share files, not each other's conversation.";
 
 export function findWorkerRecord(branch: readonly SessionEntry[], name: string): WorkerRecord | undefined {
@@ -190,6 +192,9 @@ export default function workerTools(pi: ExtensionAPI): void {
             const record = args as Record<string, unknown>;
             for (const key of Object.keys(record)) {
               if (!Object.hasOwn(parameters.properties, key)) throw new Error(`${tool} does not accept '${key}'.${key === "rank" && tool !== "microdo" ? " Configure /delegate-models first." : ""}`);
+            }
+            if (tool === "microdo" && typeof record.task === "string" && record.task.length > MICRODO_MAX_TASK) {
+              throw new Error(`microdo task is too long (${record.task.length} characters). microdo is for short side tasks the fork can act on from context alone; use do for work that needs a longer brief.`);
             }
             if (Object.hasOwn(record, "rank") && !Number.isInteger(record.rank)) throw new Error(`${tool} rank must be an integer.`);
             if (Object.hasOwn(record, "resume") && (Object.hasOwn(record, "rank") || Object.hasOwn(record, "on"))) {
