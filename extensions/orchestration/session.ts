@@ -3,6 +3,7 @@
 import * as path from "node:path";
 import { getAgentDir, SessionManager, type ExtensionContext, type SessionEntry, type SessionHeader } from "@earendil-works/pi-coding-agent";
 import { TOOL_CONTROL_ENTRY, TOOL_SELECTION_ENTRY } from "../../lib/events.ts";
+import { INTERFACE_ENTRY, type InterfaceMode, type InterfaceRecord } from "../../lib/interface.ts";
 import type { Machine } from "./machine.ts";
 
 /** Marks a session file as a worker's or a fork's, for frontends and the fork prompt section. */
@@ -89,10 +90,11 @@ export function lastSettledEntryId(branch: readonly SessionEntry[]): string | nu
   return null;
 }
 
-/** Entries that hand a worker's tools to its request instead of a saved `/tools` selection. */
-export function workerEntries(session: SessionManager, data: Record<string, unknown>, title: string): void {
+/** Entries that hand a worker's tools to its request instead of a saved `/tools` selection, and give it its parent's interface. */
+export function workerEntries(session: SessionManager, data: Record<string, unknown>, title: string, mode: InterfaceMode): void {
   session.appendCustomEntry(WORKER_SESSION_ENTRY, data);
   session.appendCustomEntry(TOOL_CONTROL_ENTRY, { owner: "worker" });
+  session.appendCustomEntry(INTERFACE_ENTRY, { mode } satisfies InterfaceRecord);
   session.appendSessionInfo(title);
 }
 

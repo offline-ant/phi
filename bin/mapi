@@ -1,0 +1,4 @@
+#!/bin/sh
+# mapi: Pi with the full interface (every active tool and Pi's own prompt) instead of the minimal default.
+# The session records it, so resumes, restarts and workers keep it.
+exec pi --interface full "$@"

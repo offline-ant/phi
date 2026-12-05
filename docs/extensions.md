@@ -14,8 +14,9 @@ option needs an hc terminal and phi's orchestration. Tests:
 | `ui` | | `#` snippets, plain working text, `/cwd`, `/vim`, `/copy-quote` |
 | `git` | | `/git-commit`, `/worktree` |
 | `context` | | `AGENTS.d/` auto-loading, `/init-agents-md` |
-| `workboard` | `present_guidance` (during `/ugo`) | `workboard.md` context, `/new-workboard`, `/new-workflow`, `/ugo`, `/ugo-pause` |
+| `workboard` | | `workboard.md` context, `/new-workboard` |
 | `document-flow-review` | `document_flow_review` (inactive by default) | `/document-flow-review` |
+| `interface` | `code` | The minimal (default) or full interface, `--interface`; `mapi` |
 
 The [`saved-sessions`](../skills/saved-sessions/SKILL.md) skill finds saved
 conversations and reopens one in a new hc terminal.
@@ -26,7 +27,7 @@ conversations and reopens one in a new hc terminal.
 orchestration:
 
 - `phi:fork` (`FORK_EVENT`): `ask` asks orchestration to fork the conversation,
-  ending before the model-issued call (`ask`, or the codemode call whose script
+  ending before the model-issued call (`ask`, or the script call whose script
   asked), into a new hc terminal. The handler sets the
   request's `result` promise; without one the fork fails with a message. The
   option appears only when `HC_TERMINAL_ID` is set.
@@ -38,8 +39,9 @@ orchestration:
 - Session entries `phi:tool-selection` (`{enabledTools}`, written by `/tools`)
   and `phi:tool-control` (`{owner}`): while the latest control entry names an
   owner, such as a worker, `/tools` neither applies nor edits a selection; a
-  fork appends `{owner: null}` to take its tools back. Ugo's own state
-  (`phi:ugo-state`) controls tools the same way while Ugo is active.
+  fork appends `{owner: null}` to take its tools back.
+- Session entry `phi:interface` (`{mode}`, [`lib/interface.ts`](../lib/interface.ts)):
+  the interface the branch runs. Workers record their parent's.
 
 `exec-lints` also inspects orchestration's `panel-start` and `panel-send`
 commands and points to its `wait`, `do` and `delegate` tools.
@@ -139,11 +141,10 @@ output keeps the last 2,000 lines or 50 KB.
 - `self_compact({note})`, called alone in its batch at a clean checkpoint, ends
   the run, runs Pi's native compaction (each summary capped at 3,000 words) and
   delivers the note verbatim as the next message, which continues the work. It
-  never retries; a failure is reported and work stops. A codemode script alone in
-  its batch may call it last: the handoff then belongs to the codemode call, and
-  needs a codemode tool whose result ends the run when a nested result has
-  `terminate`. Pi's built-in codemode does not end it, so there the handoff is
-  skipped with a report. From 69% context usage a
+  never retries; a failure is reported and work stops. A `code` script alone in
+  its batch may call it last: the handoff then belongs to the `code` call, whose
+  result ends the run. Pi's `codemode` does not end the run, so from its
+  scripts the handoff is skipped with a report. From 69% context usage a
   reminder is added to each model request, not saved. Adapted from
   [disler/self-compact-pi-agent](https://github.com/disler/self-compact-pi-agent) (MIT).
 - When a run ends in an error nothing else recovers from (after Pi's retries
@@ -196,55 +197,41 @@ what came before: flow, definitions, transitions, contradictions and late
 information, not factual truth. The session, metadata and review are saved
 under `scratch/document-flow-review/` in the working directory.
 
-## Workboard and Ugo
+## Workboard
 
 `/new-workboard` creates `workboard.md`; when it exists in the working
-directory it is loaded into the agent's context as active state. `/new-workflow`
-creates the editable `workflow.md` guidance policy.
+directory it is loaded into the agent's context as active state. Its sections
+(`needs-enrichment`, `needs-decision`, `ready`, `implementing`,
+`needs-distill`, `previous-done`) hold active state, not a backlog.
 
-`/ugo` runs the workboard in a loop inside this Pi session. `workboard.md` has
-sections such as `needs-enrichment`, `ready`, `implementing`, `needs-decision`,
-`needs-distill` and `previous-done`. It is active state, not a backlog: keep
-unpromoted ideas in another file and promote them to `needs-enrichment` (to
-investigate and plan) or `ready` (to execute).
+## Interface
 
-Each iteration has two phases, each in a fresh session:
+Each session runs one of two interfaces, recorded on its branch as
+`phi:interface`:
 
-1. **Guide:** read `workboard.md`, follow `workflow.md` (created with the
-   default policy when missing) and call `present_guidance` with one outcome.
-   The prompt also carries the previous guidance result and the previous do
-   phase's reflection, which the guide may turn into workboard items.
-2. **Do:** run the chosen prompt. Afterwards ugo asks for a no-tools reflection
-   with `Retrospective` and `Simplify` notes and appends it to the result.
+- **minimal** (the default): the model gets `bash`, `code` and a short preamble
+  (`PREAMBLE` in `extensions/interface/index.ts`) in place of Pi's preamble,
+  tool list, rules and docs sections. Project context, skills, cwd and named
+  sections stay. `code` is Pi's codemode under its own name: its description
+  lists the callable tools by name and says to read each with
+  `describeTool(name)` before its first use; `describeTool()` shows a tool's
+  description without its prompt guidelines, which are rules for the full
+  interface; a nested result with `terminate` (`self_compact`) ends the run
+  after a script that did not fail. Every other active tool stays callable
+  from scripts, so `/tools` selects what scripts can reach. Model-only tools
+  are not callable. Pi's `codemode` stays inactive.
+- **full**: Pi's prompt and every active tool, with Pi's `codemode`; `code`
+  stays inactive.
 
-Ugo commits after every phase that changed files (`git add -A`), with the
-guidance, prompt, session file, result and reflection in the message; a failed
-commit pauses it. Starting needs `workboard.md`, a git repository and a clean
-worktree apart from `workboard.md`, `workflow.md` and `scratch/`.
+`--interface minimal|full` records that interface for the session, also on
+resume; without it a session keeps the recorded one, and a session without one
+records minimal. `mapi` (`bin/mapi`) runs `pi --interface full`. The record is
+in the session, so hc restarts and the watcher handoff keep it; Pi's resume
+command keeps only Pi's own flags. Workers record their parent's interface;
+forks copy it with the branch. Before each run the interface sets its tools
+last, after `/tools`, worker requests and Pi's own activations.
 
-| `present_guidance` status | Fields | Next |
-|---|---|---|
-| `CONTINUE_WORK` | `item`, `reason`, `nextPrompt` (must say how to update `workboard.md`) | Do phase with `nextPrompt` |
-| `UPDATE_WORK` | `item`, `reason`, `workboardUpdate` | Do phase that edits only `workboard.md` |
-| `REQUIRE_HUMAN_DECISION` | `item`, `reason`, `artifact` (`scratch/decisions/<slug>.md`), `choices` | Wait for a decision |
-| `EMPTY_WORKBOARD` | `item`, `reason` | Wait for new work |
-
-The default policy works through `needs-enrichment -> ready -> implementing ->
-needs-distill`: enrichment gathers context without implementing and has a new
-or changed plan reviewed with `do`; `ready` gets the lightest safe execution
-prompt; `implementing` continues from its handoff; distillation moves durable
-facts into the owning docs and removes stale state.
-
-**Decisions.** The guide writes the decision artifact (question, context,
-options, recommendation, consequences, and an empty response section). Write
-`DONE: <decision>` or `CLARIFY: <what is missing>` on a line in `workboard.md`
-or any `scratch/decisions/*` file: `DONE` moves the item to `ready` (or the
-section the signal names), `CLARIFY` to `needs-enrichment`, then the loop
-continues. **Empty workboard:** ugo stays active and starts the next guide
-phase when `workboard.md` changes with only the allowed files dirty.
-
-**Control.** The loop runs until a decision is needed, the workboard is empty,
-a commit fails, Escape, or `/ugo-pause`. `/ugo-pause` does not abort a turn: it
-pauses after the current phase's checkpoint, or at once while ugo waits on
-files. `/ugo` resumes a paused, waiting or empty loop and reports the phase of
-a running one. While ugo is active it controls the tools; `/tools` refuses.
+`code` is not named `codemode`: Pi has no command-line option to turn off its
+built-in codemode, which the full interface uses, and an extension tool of that
+name would replace it with a startup warning. Pi's renderer titles `code` rows
+"codemode".

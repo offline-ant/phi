@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
 import {
   DELEGATE_REVIEW_SUFFIX, DELEGATE_PROGRESS_SNIPPET, ENRICH_SNIPPET,
   SUPERVISE_SNIPPET, SNIPPETS,
@@ -25,11 +24,4 @@ test("review snippets request ranked models when configured and use the intended
 test("existing review and progress snippet shortcuts insert the new instructions", () => {
   assert.equal(SNIPPETS.find((snippet) => snippet.key === "delegate-review")?.value, DELEGATE_REVIEW_SUFFIX);
   assert.equal(SNIPPETS.find((snippet) => snippet.key === "delegate-progress")?.value, DELEGATE_PROGRESS_SNIPPET);
-});
-
-test("workflow plan reviews use do with optional model rank", () => {
-  const workflow = readFileSync(new URL("../../../extensions/workboard/workflow-template.md", import.meta.url), "utf8");
-  assert.match(workflow, /review it with `do`\s+\(request a different model with `rank` if configured\)/);
-  assert.match(workflow, /Prefer `do`/);
-  assert.doesNotMatch(workflow, /context\s*[:=]|clean-context/);
 });

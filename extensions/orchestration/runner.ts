@@ -1,6 +1,5 @@
 // The parent side of a worker: start its Pi in an hc terminal, follow status.json, result.json and
 // the terminal until the result arrives, and end the terminal on cancellation.
-import * as path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { truncateTail, type AgentToolUpdateCallback } from "@earendil-works/pi-coding-agent";
 import { hcKill, hcTerminal, type Hc, type HcTerminal } from "../../lib/hc.ts";
@@ -37,29 +36,12 @@ export async function endOwnedTerminals(): Promise<void> {
   owned.clear();
 }
 
-/**
- * The Pi a child runs: PHI_PI (an absolute cli.js or a command), else this Pi here and `pi` there.
- * A child here also loads this Pi's `-e` extensions; their paths do not exist on other machines.
- */
+/** The Pi a child runs: PHI_PI (an absolute cli.js or a command), else this Pi here and `pi` there. */
 export function piCommand(machine: Machine, env: NodeJS.ProcessEnv = process.env): string[] {
   const configured = env.PHI_PI;
-  const local = machine.on === undefined;
-  const extensions = local ? cliExtensionArgs() : [];
-  if (configured) return [...configured.endsWith(".js") ? [process.execPath, configured] : [configured], ...extensions];
+  if (configured) return configured.endsWith(".js") ? [process.execPath, configured] : [configured];
   const script = process.argv[1];
-  return local && script?.endsWith("cli.js") ? [process.execPath, script, ...extensions] : ["pi", ...extensions];
-}
-
-/** This Pi's `-e`/`--extension` arguments, with local paths made absolute for children in other folders. */
-export function cliExtensionArgs(argv: readonly string[] = process.argv, cwd = process.cwd()): string[] {
-  const args: string[] = [];
-  for (let index = 2; index < argv.length - 1; index++) {
-    if (argv[index] !== "-e" && argv[index] !== "--extension") continue;
-    const source = argv[++index]!;
-    // Sources such as builtin:mcp or npm:pkg are not paths.
-    args.push("-e", /^[a-z][a-z0-9+.-]*:/i.test(source) ? source : path.resolve(cwd, source));
-  }
-  return args;
+  return machine.on === undefined && script?.endsWith("cli.js") ? [process.execPath, script] : ["pi"];
 }
 
 /** Labels phi gives its terminals: what it is, its name, and the terminal that started it. */
@@ -249,7 +231,6 @@ export async function runWorkerResult(run: WorkerRun, options: Parameters<typeof
 /** A human-readable way to reopen a stopped worker's conversation, with its SSH target if it had one. */
 export function resumeCommand(sessionFile: string, on?: string, remote?: string): string {
   const quote = (value: string): string => `'${value.replaceAll("'", `'"'"'`)}'`;
-  const extensions = on ? "" : cliExtensionArgs().map((arg) => ` ${arg === "-e" ? arg : quote(arg)}`).join("");
-  return `hc run --bg${on ? ` --on ${on}` : ""} -- ${remote ? `env ${quote(`${REMOTE_ENV}=${remote}`)} ` : ""}pi${extensions} --session ${quote(sessionFile)}`;
+  return `hc run --bg${on ? ` --on ${on}` : ""} -- ${remote ? `env ${quote(`${REMOTE_ENV}=${remote}`)} ` : ""}pi --session ${quote(sessionFile)}`;
 }
 

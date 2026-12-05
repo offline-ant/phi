@@ -4,7 +4,6 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { ensureWorkflowFile, WORKFLOW_FILE } from "./workflow-core.ts";
 
 const WORKBOARD_FILE = "workboard.md";
 const MAX_CONTEXT_CHARS = 30_000;
@@ -22,7 +21,7 @@ human decisions in \`scratch/decisions/\`, durable facts in authority docs, and
 unpromoted ideas in a separate backlog. Delete obsolete state and stale scratch
 files; git history preserves history.
 
-Guidance policy lives in \`workflow.md\`. Move entries as their state changes.
+Move entries as their state changes.
 Plan changes require a \`do\` review before executable work moves to \`ready\`;
 material unresolved choices move to \`needs-decision\`.
 
@@ -89,7 +88,7 @@ function formatWorkboardContext(
     ? `\n\n[workboard.md truncated: first ${MAX_CONTEXT_CHARS} of ${originalChars} characters. Retain status, decisions, blockers, and next actions; link supporting detail.]`
     : "";
 
-  return `workboard.md is autoloaded operational state. Keep its runnable queues, blockers, handoffs, decisions, and next actions current. workflow.md defines guidance policy. Put durable facts in authority docs and unpromoted ideas in a separate backlog.\n\n<workboard.md>\n${text}${truncationNotice}\n</workboard.md>`;
+  return `workboard.md is autoloaded operational state. Keep its runnable queues, blockers, handoffs, decisions, and next actions current. Put durable facts in authority docs and unpromoted ideas in a separate backlog.\n\n<workboard.md>\n${text}${truncationNotice}\n</workboard.md>`;
 }
 
 async function fileExists(filePath: string): Promise<boolean> {
@@ -120,21 +119,6 @@ export default function (pi: ExtensionAPI) {
         flag: "wx",
       });
       ctx.ui.notify(`Created ${WORKBOARD_FILE}.`, "info");
-    },
-  });
-
-  pi.registerCommand("new-workflow", {
-    description: "Create workflow.md with editable guidance policy",
-    handler: async (_args, ctx) => {
-      if (await ensureWorkflowFile(ctx.cwd)) {
-        ctx.ui.notify(`Created ${WORKFLOW_FILE}.`, "info");
-        return;
-      }
-
-      ctx.ui.notify(
-        `${WORKFLOW_FILE} already exists; not overwriting.`,
-        "warning",
-      );
     },
   });
 

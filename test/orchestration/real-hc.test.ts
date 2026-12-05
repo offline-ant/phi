@@ -44,7 +44,7 @@ test("a real worker and panel in a disposable hc core", { skip: process.env.REAL
   const agentDir = path.join(home, "agent");
   const cwd = path.join(home, "work");
   fs.mkdirSync(cwd, { recursive: true });
-  const prepared = prepareSession({ cwd, sessionDir: path.join(agentDir, "sessions"), extra: (session) => workerEntries(session, { tool: "delegate" }, "test") });
+  const prepared = prepareSession({ cwd, sessionDir: path.join(agentDir, "sessions"), extra: (session) => workerEntries(session, { tool: "delegate" }, "test", "full") });
   fs.mkdirSync(path.dirname(prepared.sessionFile), { recursive: true });
   fs.writeFileSync(prepared.sessionFile, prepared.text);
   const artifactDir = tempDir("phi-worker-");

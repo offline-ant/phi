@@ -3,6 +3,7 @@ import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { hcTerminals } from "../../lib/hc.ts";
+import { sessionInterface } from "../../lib/interface.ts";
 import { REMOTE_ENV } from "../../lib/remote.ts";
 import { trackToolOrigins } from "../../lib/tool-origins.ts";
 import { machineFor } from "./machine.ts";
@@ -135,6 +136,7 @@ export default function workerTools(pi: ExtensionAPI): void {
     const cwd = remote ? ctx.cwd : await machine.directory(params.folder, ctx.cwd, signal);
     const sessionDir = await childSessionDir(machine, cwd, ctx, signal);
     const title = workerTitle(params.task);
+    const mode = sessionInterface(ctx.sessionManager.getBranch());
     let prepared;
     if (context === "inherit") {
       const issued = origin(toolCallId);
@@ -144,10 +146,10 @@ export default function workerTools(pi: ExtensionAPI): void {
       prepared = prepareSession({
         cwd, sessionDir, parentSession, entries: ctx.sessionManager.getEntries(),
         leafId: preCallLeafId(ctx.sessionManager.getBranch(), issued.toolName, issued.toolCallId),
-        extra: (session) => workerEntries(session, { tool, context, parentSession, task: params.task }, title),
+        extra: (session) => workerEntries(session, { tool, context, parentSession, task: params.task }, title, mode),
       });
     } else {
-      prepared = prepareSession({ cwd, sessionDir, extra: (session) => workerEntries(session, { tool, context, task: params.task }, title) });
+      prepared = prepareSession({ cwd, sessionDir, extra: (session) => workerEntries(session, { tool, context, task: params.task }, title, mode) });
     }
     await machine.writeText(prepared.sessionFile, prepared.text, signal);
     return {
@@ -175,10 +177,11 @@ export default function workerTools(pi: ExtensionAPI): void {
         name: tool,
         label: guidance.label,
         ...codemodeEnabled ? {} : { exposure: "model-only" as const },
-        description: guidance.description + (ranked ? ` Worker model ranks (weakest first): ${formatLadder(ranked)}. Omit rank to inherit the caller's model.` : ""),
+        description: guidance.description
+          + (codemodeEnabled && WORKER_CONTEXT[tool] === "inherit" ? " Called from a script, the worker starts from the conversation before the script's call, not from the script's results." : "")
+          + (ranked ? ` Worker model ranks (weakest first): ${formatLadder(ranked)}. Omit rank to inherit the caller's model.` : ""),
         promptSnippet: guidance.snippet,
-        promptGuidelines: [...guidance.guideline ? [guidance.guideline] : [], CONCURRENCY,
-          ...codemodeEnabled && WORKER_CONTEXT[tool] === "inherit" ? [`From codemode, ${tool} inherits the conversation before the outer tool call, not script-local results. Await workers and return or print their results.`] : []],
+        promptGuidelines: [...guidance.guideline ? [guidance.guideline] : [], CONCURRENCY],
         parameters,
         outputSchema,
         executionMode: "parallel",

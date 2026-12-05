@@ -35,9 +35,9 @@ export function sameToolSelection(left: readonly string[], right: readonly strin
   return left.length === rightTools.size && left.every((tool) => rightTools.has(tool));
 }
 
-export function activeTools(selection: readonly string[], availableTools: Iterable<string>, requiredTools: Iterable<string>): string[] {
+export function activeTools(selection: readonly string[], availableTools: Iterable<string>): string[] {
   const available = new Set(availableTools);
-  return [...new Set([...selection, ...requiredTools])].filter((tool) => available.has(tool));
+  return selection.filter((tool) => available.has(tool));
 }
 
 /** Writes complete 0600 JSON in place of `file`. */
@@ -104,23 +104,8 @@ function specializedOwner(ctx: ExtensionContext): string | undefined {
       const owner = isRecord(entry.data) ? entry.data.owner : undefined;
       return typeof owner === "string" ? owner : undefined;
     }
-    if (entry.customType !== "phi:ugo-state" || !isRecord(entry.data)) continue;
-    if (entry.data.active === true) return "Ugo";
-    break;
   }
   return undefined;
-}
-
-function requiredTools(pi: ExtensionAPI): Set<string> {
-  const available = new Set(pi.getAllTools().map((tool) => tool.name));
-  const required = new Set<string>();
-  if (available.has("present_guidance")) required.add("present_guidance");
-  return required;
-}
-
-function toolDescription(tool: ToolInfo, required: boolean): string {
-  const suffix = required ? " This tool is required by the current workspace or runtime and cannot be disabled here." : "";
-  return `${tool.description}${suffix}`;
 }
 
 function defaultStatus(selection: readonly string[], savedDefault: readonly string[] | undefined): string {
@@ -132,7 +117,6 @@ class ToolSelectionComponent implements Component, Focusable {
   private selection: string[];
   private savedDefault: string[] | undefined;
   private readonly tools: ToolInfo[];
-  private readonly required: Set<string>;
   private readonly theme: Theme;
   private readonly keybindings: KeybindingsManager;
   private readonly search = new Input();
@@ -152,7 +136,6 @@ class ToolSelectionComponent implements Component, Focusable {
     this.selection = options.selection;
     this.savedDefault = options.savedDefault;
     this.tools = options.tools;
-    this.required = options.required;
     this.theme = options.theme;
     this.keybindings = options.keybindings;
     this.onChange = options.onChange;
@@ -182,7 +165,7 @@ class ToolSelectionComponent implements Component, Focusable {
       if (tools.length > 0) this.selectedTool = (this.selectedTool + delta + tools.length) % tools.length;
     } else if (this.keybindings.matches(data, "tui.select.confirm")) {
       const tool = tools[this.selectedTool];
-      if (tool && !this.required.has(tool.name)) {
+      if (tool) {
         this.selection = toggleTool(this.selection, tool.name);
         this.onChange(this.selection);
       }
@@ -218,9 +201,7 @@ class ToolSelectionComponent implements Component, Focusable {
         const selected = index === this.selectedTool;
         const cursor = selected ? this.theme.fg("accent", "→ ") : "  ";
         const name = selected ? this.theme.fg("accent", tool.name) : tool.name;
-        const status = this.required.has(tool.name)
-          ? this.theme.fg("warning", "required")
-          : this.selection.includes(tool.name)
+        const status = this.selection.includes(tool.name)
             ? this.theme.fg("success", "enabled")
             : this.theme.fg("dim", "disabled");
         lines.push(`${cursor}${name}  ${status}`);
@@ -229,7 +210,7 @@ class ToolSelectionComponent implements Component, Focusable {
       const selected = tools[this.selectedTool];
       if (selected) {
         lines.push("");
-        lines.push(...wrapTextWithAnsi(toolDescription(selected, this.required.has(selected.name)), Math.max(1, width - 4)).map((line) => `  ${this.theme.fg("muted", line)}`));
+        lines.push(...wrapTextWithAnsi(selected.description, Math.max(1, width - 4)).map((line) => `  ${this.theme.fg("muted", line)}`));
       }
     }
     lines.push("");
@@ -246,7 +227,6 @@ interface ToolDialogOptions {
   selection: string[];
   savedDefault: string[] | undefined;
   tools: ToolInfo[];
-  required: Set<string>;
   onChange: (selection: string[]) => void;
   onSaveDefault: (selection: string[]) => boolean;
 }
@@ -262,7 +242,7 @@ export default function toolsExtension(pi: ExtensionAPI): void {
 
   function apply(selection: readonly string[]): void {
     const registered = pi.getAllTools().map((tool) => tool.name);
-    pi.setActiveTools(activeTools(selection, registered, requiredTools(pi)));
+    pi.setActiveTools(activeTools(selection, registered));
     applied = { selection: [...selection], registered: new Set(registered) };
   }
 
@@ -305,14 +285,12 @@ export default function toolsExtension(pi: ExtensionAPI): void {
       }
 
       const savedDefault = loadSavedDefault();
-      const required = requiredTools(pi);
       const options: ToolDialogOptions = {
         // The actual active tools, including those Pi activated since the selection was applied.
-        selection: pi.getActiveTools().filter((name) => !required.has(name)),
+        selection: pi.getActiveTools(),
         savedDefault,
         // Hidden tools are withdrawn registrations; Pi never activates them.
         tools: pi.getAllTools().filter((tool) => tool.exposure !== "hidden").sort((left, right) => left.name.localeCompare(right.name)),
-        required,
         onChange: (selection) => {
           pi.appendEntry(TOOL_SELECTION_ENTRY, { enabledTools: selection });
           apply(selection);
@@ -340,6 +318,6 @@ export default function toolsExtension(pi: ExtensionAPI): void {
 
   pi.on("session_start", async (_event, ctx) => reset(ctx));
   pi.on("session_tree", async (_event, ctx) => reset(ctx));
-  // Picks up saved-default changes from other sessions and the end of Ugo control.
+  // Picks up saved-default changes from other sessions.
   pi.on("input", async (_event, ctx) => sync(ctx));
 }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { TOOL_CONTROL_ENTRY, TOOL_SELECTION_ENTRY } from "../../lib/events.ts";
+import { INTERFACE_ENTRY, recordedInterface } from "../../lib/interface.ts";
 import { parseForkArgs, forkNameBase } from "../../extensions/orchestration/fork.ts";
 import { parseLadder, resolveModel, modelCliArgs } from "../../extensions/orchestration/models.ts";
 import { defaultSessionDir, forkEntries, lastAssistantText, lastSettledEntryId, preCallLeafId, prepareSession, workerEntries, WORKER_SESSION_ENTRY } from "../../extensions/orchestration/session.ts";
@@ -40,7 +41,7 @@ test("prepared sessions copy the branch, add their entries and use Pi's file nam
   const leafId = session.getBranch()[1].id;
   const prepared = prepareSession({
     cwd: "/work", sessionDir: dir, parentSession: "/parent.jsonl", entries: session.getEntries(), leafId,
-    extra: (child) => workerEntries(child, { tool: "do" }, "☀️ diff"),
+    extra: (child) => workerEntries(child, { tool: "do" }, "☀️ diff", "full"),
   });
   assert.ok(prepared.sessionFile.startsWith(`${dir}/`) && prepared.sessionFile.endsWith(".jsonl"));
   const lines = prepared.text.trim().split("\n").map((line) => JSON.parse(line));
@@ -50,7 +51,8 @@ test("prepared sessions copy the branch, add their entries and use Pi's file nam
   const opened = SessionManager.inMemory("/work", undefined, lines);
   const branch = opened.getBranch();
   assert.deepEqual(branch.filter((entry) => entry.type === "message").map((entry: any) => entry.message.role), ["user", "assistant"]);
-  assert.deepEqual(branch.filter((entry) => entry.type === "custom").map((entry: any) => entry.customType), [WORKER_SESSION_ENTRY, TOOL_CONTROL_ENTRY]);
+  assert.deepEqual(branch.filter((entry) => entry.type === "custom").map((entry: any) => entry.customType), [WORKER_SESSION_ENTRY, TOOL_CONTROL_ENTRY, INTERFACE_ENTRY]);
+  assert.equal(recordedInterface(branch), "full", "the worker runs its parent's interface");
   assert.equal(opened.getSessionName(), "☀️ diff");
 
   const fork = prepareSession({ cwd: "/work", sessionDir: dir, extra: (child) => forkEntries(child, { name: "f" }, ["read", "bash"]) });

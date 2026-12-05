@@ -149,20 +149,12 @@ test("activations Pi makes after the selection was applied survive later prompts
   }
 });
 
-test("a changed saved default, ended Ugo control, or branch change reapplies the selection", async () => {
+test("a changed saved default or branch change reapplies the selection", async () => {
   const session = fakeSession([], { enabledTools: ["read"] });
   try {
     await session.emit("session_start");
     session.active = [...session.active!, "codemode"];
     session.saveDefault({ enabledTools: ["read", "ask"] });
-    await session.emit("input");
-    assert.deepEqual(session.active, ["read", "ask"]);
-
-    session.branch = [{ type: "custom", customType: "phi:ugo-state", data: { active: true } }];
-    session.active = ["present_guidance"];
-    await session.emit("input");
-    assert.deepEqual(session.active, ["present_guidance"]);
-    session.branch = [...session.branch, { type: "custom", customType: "phi:ugo-state", data: { active: false } }];
     await session.emit("input");
     assert.deepEqual(session.active, ["read", "ask"]);
 

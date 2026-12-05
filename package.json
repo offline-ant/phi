@@ -15,6 +15,7 @@
   },
   "bin": {
     "phi": "./bin/phi",
+    "mapi": "./bin/mapi",
     "pi-sound": "./bin/pi-sound",
     "pi-usage": "./bin/pi-usage",
     "herdr-dictate": "./bin/herdr-dictate"
@@ -37,7 +38,8 @@
       "./extensions/workboard/index.ts",
       "./extensions/document-flow-review/index.ts",
       "./extensions/browser/extension.ts",
-      "./extensions/sound/extension.ts"
+      "./extensions/sound/extension.ts",
+      "./extensions/interface/index.ts"
     ],
     "skills": ["./skills"]
   },

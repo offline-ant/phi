@@ -1,8 +1,9 @@
 /**
  * Agent-triggered compaction with a verbatim handoff note.
  *
- * The agent calls `self_compact({note})` alone in its tool batch, or last in a codemode
- * script that is alone in its batch; the handoff belongs to that model-issued call. The run ends,
+ * The agent calls `self_compact({note})` alone in its tool batch, or last in a script
+ * alone in its batch; the handoff belongs to that model-issued call, whose result must end the run
+ * (phi's `code` does; Pi's `codemode` does not, so the handoff is then skipped with a report). The run ends,
  * Pi's native compaction runs once the session settles (normal summary prompt
  * plus a size-bounding focus, model, retention, and previous-summary chaining),
  * and the note is then delivered unchanged as the next message, which continues
@@ -69,13 +70,13 @@ export default function selfCompact(pi: ExtensionAPI) {
     name: SELF_COMPACT_TOOL,
     label: "Self Compact",
     description:
-      "Compact your own context at a clean checkpoint. Call it as the only tool call in its batch, or as the last call of a codemode script " +
-      "that is the only tool call in its batch; compaction needs the run to end with that script's result. " +
+      "Compact your own context at a clean checkpoint. Call it as the only tool call in its batch, or as the last call of a `code` script " +
+      "that is the only tool call in its batch. " +
       "The run ends, Pi's normal compaction summarizes older history while keeping recent messages, " +
       "and your note is then returned verbatim as the next message so you continue from it without a human prompt.",
     promptSnippet: "Compact your own context at a clean checkpoint, handing yourself a verbatim note",
     promptGuidelines: [
-      `Call ${SELF_COMPACT_TOOL} alone in its tool batch, or last in a codemode script alone in its batch, at a clean checkpoint when context usage is high or when asked to.`,
+      `Call ${SELF_COMPACT_TOOL} alone in its tool batch, or last in a \`code\` script alone in its batch, at a clean checkpoint when context usage is high or when asked to.`,
       COMPLETION_GUIDELINE,
       `A ${SELF_COMPACT_TOOL} note states the goal and user constraints, completed work with exact paths and commands, in-progress state, key decisions, verified results, and ends with the exact next action. Never list finished work as pending.`,
       `After a ${SELF_COMPACT_TOOL} handoff note arrives, continue only its unfinished next action; if the task is complete, report completion and stop.`,
@@ -93,12 +94,12 @@ export default function selfCompact(pi: ExtensionAPI) {
     async execute(toolCallId, params, signal, _onUpdate, ctx) {
       if (signal?.aborted) throw new Error("Self-compaction cancelled.");
       if (!params.note.trim()) throw new Error("note must not be blank.");
-      // A nested call hands off at its model-issued codemode call, whose result must end the run.
+      // A nested call hands off at its model-issued script call, whose result must end the run.
       const issued = origin(toolCallId);
       if (!issued) throw new Error(`Cannot identify the model-issued call behind ${SELF_COMPACT_TOOL}. Nothing was compacted.`);
       const batch = toolCallsInLatestAssistant(ctx);
       if (batch.length !== 1 || batch[0] !== issued.toolCallId) {
-        throw new Error(`${SELF_COMPACT_TOOL}, or the codemode script calling it, must be the only tool call in its batch. Nothing was compacted; call it again alone.`);
+        throw new Error(`${SELF_COMPACT_TOOL}, or the script calling it, must be the only tool call in its batch. Nothing was compacted; call it again alone.`);
       }
       pending = { toolCallId: issued.toolCallId, note: params.note, sessionId: ctx.sessionManager.getSessionId(), signal, compacting: false };
       // Event listeners update worker state synchronously, before this tool terminates the run.
@@ -154,7 +155,7 @@ export default function selfCompact(pi: ExtensionAPI) {
     const content = "Context usage has grown significantly. " +
       "If the original user request is nearly complete, finish it without using self_compact. " +
       "If your work requires everything in current context continue the work. " +
-      "If the context contains a lot of irrelevant information, call self_compact alone with your handoff note on how to continue.";
+      "If the context contains a lot of irrelevant information, call self_compact alone, or last in a `code` script alone in its batch, with your handoff note on how to continue.";
     return {
       messages: [...event.messages, {
         role: "custom" as const, customType: SELF_COMPACT_REMINDER, content, display: false, timestamp: Date.now(),
