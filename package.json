@@ -30,7 +30,6 @@
       "./extensions/orchestration/index.ts",
       "./extensions/ask/index.ts",
       "./extensions/safety/index.ts",
-      "./extensions/py/index.ts",
       "./extensions/session/index.ts",
       "./extensions/ui/index.ts",
       "./extensions/git/index.ts",

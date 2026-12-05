@@ -9,7 +9,7 @@
  *
  * Pi launches:
  * - local `pi --no-session`, `pi -p` and `pi --print` are always blocked,
- *   including command wrappers and nested shell -c scripts. Use do/delegate;
+ *   including command wrappers and nested shell -c scripts. Use do;
  *   orchestration failures or denied spawning require user guidance via ask.
  *
  * Grep:
@@ -47,13 +47,13 @@
  *   legitimately pace themselves) is ignored.
  *
  * File rewrite reminder:
- * - The first `py` script or local bash command per chat that rewrites a file
+ * - The first local bash command per chat that rewrites a file
  *   with inline Python, `sed -i`, `perl -i`, or a `cat`/`tee` heredoc is blocked;
  *   every later one passes.
  *   Only `edit` and `write` report lint results. The state is in memory: a new
  *   session runtime starts a new chat.
  *
- * Covers python, bash, panel-start, and panel-send tool calls.
+ * Covers bash, panel-start, and panel-send tool calls.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -77,7 +77,7 @@ const SLEEP_NOTE =
   "Start long-running commands with panel-start, or run them in bash with output to a log file.";
 const PI_LAUNCH_NOTE =
   "Direct ephemeral or print-mode Pi launches (`--no-session`, `-p`, `--print`) are not allowed. " +
-  "Use `do`/`delegate` for agent work. If this is a workaround for an orchestration failure or denied spawning, " +
+  "Use `do` for agent work. If this is a workaround for an orchestration failure or denied spawning, " +
   "use `ask` for user guidance; do not try another launch mechanism.";
 const SLEEP_LIMIT_SECONDS = 6;
 const SLEEP_UNITS: Record<string, number> = { "": 1, s: 1, m: 60, h: 3600, d: 86400 };
@@ -504,15 +504,6 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("tool_call", async (event) => {
     if (!enabled) return undefined;
-    if (event.toolName === "py") {
-      // The custom tool's schema validates `code`; its resolved interpreter has no fixed shell name.
-      const { code } = event.input as { code: string };
-      if (!warnedFileRewrite && hasPythonFileRewrite(code)) {
-        warnedFileRewrite = true;
-        return { block: true, reason: `Blocked (once per chat): file rewrite in py. ${FILE_REWRITE_NOTE}` };
-      }
-      return undefined;
-    }
     const command = extractCommand(event);
     if (command == null) return undefined;
     const linted = command.length < LINT_MAX_COMMAND_LENGTH;

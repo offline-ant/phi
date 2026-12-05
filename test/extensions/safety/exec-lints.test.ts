@@ -30,7 +30,7 @@ test("ephemeral and print-mode Pi launches are always blocked with orchestration
         const result = await handle({ toolName, input });
         assert.equal(result?.block, true, `${toolName}: ${command}`);
         assert.match(result!.reason!, /not allowed/);
-        assert.match(result!.reason!, /`do`\/`delegate`/);
+        assert.match(result!.reason!, /Use `do` for agent work/);
         assert.match(result!.reason!, /`ask`/);
         assert.match(result!.reason!, /orchestration.*fail|spawn.*denied/i);
         assert.deepEqual(input, toolName === "panel-send" ? { name: "p", text: command } : { name: "p", command });

@@ -86,6 +86,46 @@ test("panels run a marked shell: send returns a command's output and status, wai
   });
 });
 
+test("unmarked input warns once per panel and program; an agent panel needs no marks and wait follows its turn", { timeout: 20_000 }, async (t) => {
+  const fake = processHc();
+  const hc = await fakeHc(fake.handlers);
+  const dir = tempDir();
+  t.after(async () => {
+    for (const { child } of fake.terminals.values()) child.kill("SIGKILL");
+    await hc.close();
+  });
+  const pi = fakePi();
+  panelTools(pi.api, 1500);
+  waitTool(pi.api);
+  const notifications: string[] = [];
+  const ctx = { ...fakeContext({ cwd: dir, notifications }), hasUI: true };
+  const tool = (name: string, params: unknown) => pi.state.tools.get(name).execute("id", params, undefined, undefined, ctx);
+  await withEnv({ HC_TERMINAL_ID: "t1", HC_TERMINAL_SOCKET: hc.socket }, async () => {
+    await tool("panel-start", { name: "agent", command: "exec cat" });
+    const first = await tool("panel-send", { name: "agent", text: "one" });
+    assert.match(first.structuredContent.warning, /no OSC 133 prompt marks/);
+    const second = await tool("panel-send", { name: "agent", text: "two" });
+    assert.equal(second.structuredContent.warning, undefined, "the warning is given once");
+    assert.equal(notifications.length, 1);
+
+    // hc reports status and finished turns for agents such as Pi.
+    const record = fake.terminals.get("t2")!.record;
+    Object.assign(record, { status: { app: "pi", state: "idle" }, turn: 3 });
+    assert.equal((await tool("wait", { panel: "agent", timeoutSeconds: 5 })).structuredContent.state, "turn", "an idle agent answers at once");
+
+    const sent = await tool("panel-send", { name: "agent", text: "review it" });
+    assert.equal(sent.structuredContent.warning, undefined, sent.content[0].text);
+    assert.equal(notifications.length, 1);
+    assert.equal(record.labels["phi.turn"], "3");
+
+    record.status = { app: "pi", state: "working" };
+    setTimeout(() => Object.assign(record, { status: { app: "pi", state: "done" }, turn: 4 }), 300);
+    const waited = await tool("wait", { panel: "agent", timeoutSeconds: 15 });
+    assert.equal(waited.structuredContent.state, "turn", waited.content[0].text);
+    assert.match(waited.content[0].text, /turn ended \(done\)/);
+  });
+});
+
 test("a remote session's panel runs its command on the SSH host, in a remote folder; the capture stays local", { timeout: 20_000 }, async (t) => {
   const stub = installSshStub(t);
   const project = `${stub.home}/proj`;

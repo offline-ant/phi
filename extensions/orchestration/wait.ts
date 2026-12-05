@@ -7,8 +7,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { truncateTail, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { localMachine } from "./machine.ts";
-import { commandOutput, lastPromptMark, logSize, outputSince, promptReporting, promptWarning, PROMPT_INTEGRATION_HINT, scanOutput, type Log, type ScanOutcome } from "./panel-output.ts";
-import { panelState, requirePanel, saveCursor, validateName, type Panel } from "./panels.ts";
+import { commandOutput, lastPromptMark, logSize, outputSince, promptReporting, scanOutput, type Log, type ScanOutcome } from "./panel-output.ts";
+import { agentTurnEnded, panelState, requirePanel, saveCursor, validateName, type Panel } from "./panels.ts";
 import { requireHc } from "./place.ts";
 import { renderCall } from "./render.ts";
 
@@ -17,7 +17,7 @@ const STATE_POLL_MS = 2000;
 const PROGRESS_MS = 5000;
 const MAX_TIMEOUT_SECONDS = 24 * 60 * 60;
 
-type Outcome = ScanOutcome | { kind: "idle"; status?: number } | { kind: "exited"; status?: number } | { kind: "timeout" };
+type Outcome = ScanOutcome | { kind: "idle"; status?: number } | { kind: "turn"; state: string } | { kind: "exited"; status?: number } | { kind: "timeout" };
 
 export function duration(ms: number): string {
   const seconds = Math.round(ms / 1000);
@@ -32,6 +32,7 @@ function describe(outcome: Outcome): string {
     case "matched": return "Matched";
     case "prompt": return `Back at the prompt${outcome.status !== undefined ? ` (exit code ${outcome.status})` : ""}`;
     case "idle": return `Already idle at the prompt${outcome.status !== undefined ? ` (last exit code ${outcome.status})` : ""}`;
+    case "turn": return `The agent's turn ended (${outcome.state})`;
     case "exited": return `Exited${outcome.status !== undefined ? ` with code ${outcome.status}` : ""}`;
     case "timeout": return "Timed out";
   }
@@ -50,11 +51,11 @@ export default function waitTool(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "wait",
     label: "Wait",
-    description: "Wait until a panel, log file, or process is ready instead of sleeping. Returns at the first of: a line matching `match` (JavaScript regex) in new output; a panel's shell or gdb returning to its prompt; the panel's or pid's process exiting; or timeoutSeconds. "
+    description: "Wait until a panel, log file, or process is ready instead of sleeping. Returns at the first of: a line matching `match` (JavaScript regex) in new output; a panel's shell or gdb returning to its prompt; an agent in a panel (one hc reports status for, such as Pi) ending the turn panel-send started; the panel's or pid's process exiting; or timeoutSeconds. "
       + "Returns the new output and the outcome; a timeout is a result, not an error. A panel already idle at its prompt answers at once. "
       + "For a panel, new output is what no earlier panel-send or wait result returned. "
-      + "A command typed into an interactive shell or gdb in a panel (including over ssh) is detected as finished only when it reports its prompt with OSC 133 marks; panel-send warns when its input goes somewhere without them. "
-      + `${PROMPT_INTEGRATION_HINT} For a file (on this machine), only text appended after the call counts and \`match\` is required.`,
+      + "A shell or gdb in a panel is seen back at its prompt only through OSC 133 marks (see panel-start). "
+      + "For a file (on this machine), only text appended after the call counts and `match` is required.",
     promptSnippet: "Wait for panel output, shell prompts, process exit, or log lines, instead of sleep",
     promptGuidelines: ["Never run sleep to wait for builds, servers, or panels; use wait so you continue as soon as the result is ready."],
     parameters: Type.Object({
@@ -95,6 +96,7 @@ export default function waitTool(pi: ExtensionAPI): void {
       let end: number | undefined;
       let input: number | undefined;
       let lastLine: string | undefined;
+      let agentPanel = false;
       const scan = async (after: number | undefined) => {
         const result = await scanOutput(log!, offset, regex, after, signal);
         offset = result.next;
@@ -121,6 +123,7 @@ export default function waitTool(pi: ExtensionAPI): void {
         log = panel.log;
         source = `panel ${panel.name}`;
         const state = await panelState(hc, panel, signal);
+        agentPanel = state.agent !== undefined;
         const size = await logSize(log, signal);
         offset = panel.cursor <= size ? panel.cursor : 0;
         if (panel.input === offset) input = offset;
@@ -128,9 +131,10 @@ export default function waitTool(pi: ExtensionAPI): void {
         const idle = last && last.kind !== "C" && (panel.input === undefined || last.end > panel.input) ? last : undefined;
         // An idle or exited panel answers at once, after the output still pending since the cursor.
         const now: Outcome | undefined = !state.live ? { kind: "exited", status: state.exitCode }
+          : state.agent && agentTurnEnded(state.agent, panel.turn) ? { kind: "turn", state: state.agent.state }
           : idle ? { kind: "idle", ...idle.status !== undefined && { status: idle.status } } : undefined;
         if (now) {
-          const found = (await scan(now.kind === "idle" ? offset : undefined)).found?.outcome;
+          const found = (await scan(now.kind === "idle" || now.kind === "turn" ? offset : undefined)).found?.outcome;
           outcome = found?.kind === "matched" ? found : now;
         } else promptAfter = size;
       }
@@ -149,6 +153,11 @@ export default function waitTool(pi: ExtensionAPI): void {
           if (!state.live) {
             const final = await scan(promptAfter);
             outcome = final.found?.outcome ?? { kind: "exited", status: final.exitStatus ?? state.exitCode };
+            break;
+          }
+          if (state.agent && agentTurnEnded(state.agent, panel.turn)) {
+            const final = await scan(promptAfter);
+            outcome = final.found?.outcome ?? { kind: "turn", state: state.agent.state };
             break;
           }
         }
@@ -170,8 +179,10 @@ export default function waitTool(pi: ExtensionAPI): void {
       // Right after panel-send, drop the echoed line as panel-send does.
       const text = !log ? "" : input !== undefined ? await commandOutput(log, input, stop, signal) : await outputSince(log, start <= stop ? start : 0, stop, signal);
       const { content: output, truncated } = truncateTail(text);
-      const warning = outcome.kind === "timeout" && panel && !regex
-        ? promptWarning(await promptReporting(log!, await logSize(log!, signal), panel.input, signal)) : undefined;
+      const reporting = outcome.kind === "timeout" && panel && !regex && !agentPanel
+        ? await promptReporting(log!, await logSize(log!, signal), panel.input, signal) : undefined;
+      const warning = reporting && reporting.kind !== "prompt"
+        ? "No OSC 133 prompt marks were seen, so wait without match ends only at an exit or the timeout (see panel-start)." : undefined;
       const status = "status" in outcome ? outcome.status : undefined;
       return {
         content: [{ type: "text", text: [output, truncated ? "Output truncated to its last lines." : undefined, `${describe(outcome)} after ${duration(elapsedMs)}.`, warning].filter(Boolean).join("\n\n") }],

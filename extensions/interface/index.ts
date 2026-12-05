@@ -6,7 +6,7 @@ import code, { CODE_TOOL, CODEMODE_TOOL, DECLARED_TOOLS } from "./code.ts";
 export const INTERFACE_FLAG = "interface";
 
 /** Replaces Pi's preamble, tool list, rules and docs sections; project context, skills and cwd stay. */
-export const PREAMBLE = `You are a coding agent running in pi. You have two tools: bash, and code, which runs JavaScript that calls every other tool as \`tools.<name>(args)\`. Its description lists their names; read a tool's description with \`await describeTool(name)\` before its first use. How you approach the task is yours to decide. A reply without a tool call ends your turn: say what you produced and where.`;
+export const PREAMBLE = `You are a coding agent running in pi. You have two tools: bash, and code, which runs JavaScript that calls every other tool. How you approach the task is yours to decide. A reply without a tool call ends your turn: say what you produced and where.`;
 
 export default function interfaceArea(pi: ExtensionAPI): void {
   code(pi);

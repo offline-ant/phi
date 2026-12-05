@@ -1,6 +1,6 @@
 ---
 name: peer-agents
-description: "Inspect, wait for, read, switch models of or message other top-level agents running in hc (herdr-core) terminals, not your own workers: \"check the adjacent agent\", \"wait for it to finish\", \"what did it conclude\", \"tell the other agent…\". Your own workers report through do/delegate results."
+description: Read, wait for, message or switch the model of other top-level agents in hc terminals.
 ---
 
 # Peer agents in hc

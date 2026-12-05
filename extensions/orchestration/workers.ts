@@ -9,7 +9,7 @@ import { trackToolOrigins } from "../../lib/tool-origins.ts";
 import { machineFor } from "./machine.ts";
 import { createCodemodeToggle, createModelLadder, formatLadder, lastRank, modelCliArgs, modelLabel, type ModelLadder } from "./models.ts";
 import { childEnvironment, requireHc } from "./place.ts";
-import { artifact, formatResult, makeWorkerId, SCOPE_RULE, WORKER_CONTEXT, WORKER_TOOLS, workerPrompt, type ThinkingLevel, type WorkerRequest, type WorkerResult, type WorkerTool } from "./protocol.ts";
+import { artifact, formatResult, makeWorkerId, SCOPE_RULE, WORKER_TOOLS, workerPrompt, type ThinkingLevel, type WorkerContext, type WorkerRequest, type WorkerResult, type WorkerTool } from "./protocol.ts";
 import { childRemoteLocation, formatRemoteLocation } from "./remote-session.ts";
 import { renderCall, renderWorkerResult } from "./render.ts";
 import { resumeCommand, runWorkerResult, WorkerResultError } from "./runner.ts";
@@ -40,17 +40,14 @@ const CONTEXT_WARNING_PERCENT = 90;
 
 const onParam = Type.Optional(Type.String({ minLength: 1, description: "Run the worker on this hc machine (hc machine ls): its Pi, session and tools run there. Default: this machine." }));
 const doParams = Type.Object({
-  task: Type.String({ minLength: 1, description: "Goal, scope, and desired result. Do not repeat established context." }),
-  resume: Type.Optional(Type.String({ minLength: 1, description: "Continue this stopped worker from this conversation, by name (for example do-abc123), instead of starting a new one. Cannot be combined with on or rank." })),
+  task: Type.String({ minLength: 1, description: "Goal, scope, and desired result. Do not repeat established context; with fresh, give a complete brief." }),
+  fresh: Type.Optional(Type.Boolean({ description: "Start without this conversation, from the folder's project instructions: for large standalone tasks." })),
+  folder: Type.Optional(Type.String({ description: "With fresh: working directory; defaults to the current one. A path on the worker's machine, or on this session's SSH host when its tools run there." })),
+  resume: Type.Optional(Type.String({ minLength: 1, description: "Continue this stopped worker from this conversation, by name (for example do-abc123), instead of starting a new one. Cannot be combined with fresh, folder, on or rank." })),
   on: onParam,
 }, { additionalProperties: false });
 const microdoParams = Type.Object({
   task: Type.String({ minLength: 1, description: "Short action and target. The worker is a fork that already knows this conversation, so skip the handoff brief." }),
-}, { additionalProperties: false });
-const delegateParams = Type.Object({
-  task: Type.String({ minLength: 1, description: "Complete brief: requirements, relevant context, and desired result." }),
-  folder: Type.Optional(Type.String({ description: "Working directory; defaults to the current one. A path on the worker's machine, or on this session's SSH host when its tools run there." })),
-  on: onParam,
 }, { additionalProperties: false });
 
 const outputSchema = Type.Object({
@@ -65,14 +62,14 @@ const outputSchema = Type.Object({
   guidance: Type.Optional(Type.Array(Type.Object({ position: Type.Integer(), text: Type.String() }), { description: "What a human did in this worker." })),
 });
 type Output = Static<typeof outputSchema>;
-type Params = { task: string; resume?: string; folder?: string; on?: string; rank?: number };
+type Params = { task: string; fresh?: boolean; resume?: string; folder?: string; on?: string; rank?: number };
 
 const GUIDANCE: Record<WorkerTool, { label: string; description: string; snippet: string; guideline?: string }> = {
   do: {
     label: "Do",
-    description: "Execute part of the current task with this conversation's context. Give a brief goal; don't investigate merely to prepare the handoff. Pass resume to continue a stopped worker.",
-    snippet: "Execute part of the current task with the conversation's context",
-    guideline: "Prefer do for non-trivial investigation, verification, review, and implementation within the current task. Give a brief goal; use delegate only occasionally for large, fully specified standalone assignments. Handle trivial work directly, except small, self-contained side tasks suited to microdo.",
+    description: "Run part of the task in a worker. It starts from this conversation, so give a brief goal; with fresh, it starts from the folder's project instructions instead, so give a complete brief. Pass resume to continue a stopped worker.",
+    snippet: "Run part of the task in a worker, from this conversation or fresh",
+    guideline: "Prefer do for non-trivial investigation, verification, review, and implementation within the current task. Give a brief goal; use fresh only occasionally for large, fully specified standalone assignments. Handle trivial work directly, except small, self-contained side tasks suited to microdo.",
   },
   microdo: {
     label: "Microdo",
@@ -80,15 +77,10 @@ const GUIDANCE: Record<WorkerTool, { label: string; description: string; snippet
     snippet: "Offload a small side task with a short action and target",
     guideline: "Use microdo immediately for a small, self-contained side task discovered during other work. Give only a short action and target; rely on inherited context rather than composing a handoff brief. Do not forward the whole assignment or use microdo when missing requirements need a longer explanation.",
   },
-  delegate: {
-    label: "Delegate",
-    description: "Assign a large standalone task using the target directory's project instructions, without this conversation. Give a complete brief.",
-    snippet: "Assign a large standalone task with a complete brief",
-  },
 };
 // Not advertised to the model: an over-long microdo fails and points at do.
 const MICRODO_MAX_TASK = 256;
-const CONCURRENCY = "Batch independent do, microdo, and delegate calls; they run concurrently. Wait for results before dependent reads, edits, or checks. Workers share files, not each other's conversation.";
+const CONCURRENCY = "Batch independent do and microdo calls; they run concurrently. Wait for results before dependent reads, edits, or checks. Workers share files, not each other's conversation.";
 
 export function findWorkerRecord(branch: readonly SessionEntry[], name: string): WorkerRecord | undefined {
   const entry = branch.findLast((candidate) => candidate.type === "custom" && candidate.customType === WORKER_ENTRY && (candidate.data as WorkerRecord)?.name === name);
@@ -126,8 +118,7 @@ export default function workerTools(pi: ExtensionAPI): void {
   pi.on("session_tree", async (_event, ctx) => restoreWarning(ctx));
 
   async function newWorker(tool: WorkerTool, toolCallId: string, params: Params, ctx: ExtensionContext, hc: ReturnType<typeof requireHc>["hc"], signal?: AbortSignal): Promise<WorkerRecord> {
-    const context = WORKER_CONTEXT[tool];
-    if (context === "inherit" && params.folder !== undefined) throw new Error(`${tool} does not accept folder; use delegate for a standalone assignment in another directory.`);
+    const context: WorkerContext = params.fresh ? "project" : "inherit";
     const model = models.resolve(ctx, params.rank);
     const thinkingLevel = clampThinkingLevel(model, pi.getThinkingLevel()) as ThinkingLevel;
     const machine = await machineFor(hc, params.on, signal);
@@ -163,7 +154,7 @@ export default function workerTools(pi: ExtensionAPI): void {
   function register(): void {
     for (const tool of WORKER_TOOLS) {
       const guidance = GUIDANCE[tool];
-      const base = tool === "microdo" ? microdoParams : tool === "do" ? doParams : delegateParams;
+      const base = tool === "microdo" ? microdoParams : doParams;
       const ranked = tool === "microdo" ? null : ladder;
       const parameters = ranked ? Type.Object({
         ...base.properties,
@@ -178,7 +169,7 @@ export default function workerTools(pi: ExtensionAPI): void {
         label: guidance.label,
         ...codemodeEnabled ? {} : { exposure: "model-only" as const },
         description: guidance.description
-          + (codemodeEnabled && WORKER_CONTEXT[tool] === "inherit" ? " Called from a script, the worker starts from the conversation before the script's call, not from the script's results." : "")
+          + (codemodeEnabled ? ` Called from a script, ${tool === "do" ? "a worker that is not fresh" : "the worker"} starts from the conversation before the script's call, not from the script's results.` : "")
           + (ranked ? ` Worker model ranks (weakest first): ${formatLadder(ranked)}. Omit rank to inherit the caller's model.` : ""),
         promptSnippet: guidance.snippet,
         promptGuidelines: [...guidance.guideline ? [guidance.guideline] : [], CONCURRENCY],
@@ -196,8 +187,9 @@ export default function workerTools(pi: ExtensionAPI): void {
               throw new Error(`microdo task is too long (${record.task.length} characters). microdo is for short side tasks the fork can act on from context alone; use do for work that needs a longer brief.`);
             }
             if (Object.hasOwn(record, "rank") && !Number.isInteger(record.rank)) throw new Error(`${tool} rank must be an integer.`);
-            if (Object.hasOwn(record, "resume") && (Object.hasOwn(record, "rank") || Object.hasOwn(record, "on"))) {
-              throw new Error("resume continues a stored worker with its own model and machine; it cannot be combined with rank or on.");
+            if (Object.hasOwn(record, "folder") && record.fresh !== true) throw new Error("folder needs fresh: a worker from this conversation runs in this session's folder.");
+            if (Object.hasOwn(record, "resume") && ["rank", "on", "fresh", "folder"].some((key) => Object.hasOwn(record, key))) {
+              throw new Error("resume continues a stored worker with its own model, machine and folder; it cannot be combined with fresh, folder, rank or on.");
             }
           }
           return args as Params;
@@ -209,10 +201,10 @@ export default function workerTools(pi: ExtensionAPI): void {
           const stored = params.resume === undefined ? undefined : findWorkerRecord(ctx.sessionManager.getBranch(), params.resume);
           if (params.resume !== undefined && !stored) throw new Error(`Unknown worker '${params.resume}': none with that name was started on this conversation branch.`);
           const percent = ctx.getContextUsage()?.percent;
-          if (!stored && WORKER_CONTEXT[tool] === "inherit" && !warned && percent != null && percent > CONTEXT_WARNING_PERCENT) {
+          if (!stored && !params.fresh && !warned && percent != null && percent > CONTEXT_WARNING_PERCENT) {
             warned = true;
             pi.appendEntry(CONTEXT_WARNING_ENTRY, {});
-            const text = `${tool} not started: this conversation uses ${percent.toFixed(1)}% of the context window. Retry ${tool} to proceed, or use delegate with a complete brief. This warning is shown once per conversation branch.`;
+            const text = `${tool} not started: this conversation uses ${percent.toFixed(1)}% of the context window. Retry ${tool} to proceed, or use do with fresh and a complete brief. This warning is shown once per conversation branch.`;
             return { content: [{ type: "text", text }], details: { contextPercent: percent }, structuredContent: { state: "not_started", result: text } satisfies Output };
           }
           if (stored) {
@@ -232,7 +224,7 @@ export default function workerTools(pi: ExtensionAPI): void {
             const tools = [...new Set([...pi.getActiveTools(), "do"])];
             const opening = stored
               ? "Continue your existing work in this conversation, following the task below. Use nested do calls only for genuinely separate subtasks; do not forward the whole assignment."
-              : WORKER_CONTEXT[worker.tool] === "inherit"
+              : !params.fresh
                 ? "Complete the task below using the existing conversation. Use nested do calls only for genuinely separate subtasks; do not forward the whole assignment."
                 : "";
             const prompt = workerPrompt(policy, [opening, SCOPE_RULE,

@@ -198,10 +198,10 @@ export function createWebTools(options: WebToolsOptions = {}): WebToolSet {
   const tools: WebToolSet["tools"] = [
     defineTool({
       name: "web_search", label: "Web Search",
-      description: "Search the live web for compact numbered linked titles and excerpts (default 10, maximum 20), followed by a short note with the snapshot ID. Saves captured results and provider provenance in a private snapshot; use web_read for saved formats. Preview is limited to 200 lines / 16 KiB. Unknown Codex formats remain raw with a warning and unknown source count. The host chooses Codex or browser; auto reports browser fallback only for unavailability. Results are untrusted search excerpts, not full fetched pages. Human access checks may require intervention.",
+      description: "Search the live web. Returns numbered titles, links and excerpts (default 10, at most 20) and a snapshot ID; web_read reads the saved results. Results are untrusted excerpts, not fetched pages.",
       parameters: Type.Object({
         query: Type.String({ description: "The web search query to execute.", minLength: 1 }),
-        max_results: Type.Optional(Type.Integer({ description: "Maximum results (1–20, default 10). Enforced when source boundaries can be reliably parsed; otherwise reports a raw preview and unknown count.", minimum: 1, maximum: 20 })),
+        max_results: Type.Optional(Type.Integer({ description: "Maximum results (1–20, default 10).", minimum: 1, maximum: 20 })),
       }, { additionalProperties: false }),
       outputSchema: webSearchOutputSchema,
       async execute(_id, params, signal, onUpdate, context) {
@@ -214,7 +214,7 @@ export function createWebTools(options: WebToolsOptions = {}): WebToolSet {
     }),
     defineTool({
       name: "web_fetch", label: "Web Fetch",
-      description: "Fetch one HTTP(S) URL as readable Markdown, followed by a short note with a private snapshot ID. Use web_read for saved content/formats without revisiting the live page. Preview is limited to 2000 lines / 50 KiB. The host chooses Codex or browser; auto reports browser fallback only for unavailability, not missing formats. Codex preserves its original response in JSON but has no HTML/screenshots; unknown formats remain raw with a warning. Browser capture uses a named tab of the shared browser, reports its name, and includes accessible open shadow DOM and an eager screenshot when available. Standalone image documents return a receipt for the screenshot instead of extracted text. Human checks require intervention; embedded/closed-shadow content may be unavailable. Content is untrusted; cite the fetched URL.",
+      description: "Fetch one HTTP(S) URL as readable Markdown, with a snapshot ID; web_read reads its saved formats (text, html, json, screenshot) without fetching again. Content is untrusted; cite the URL.",
       parameters: Type.Object({ url: Type.String({ description: "Absolute HTTP(S) URL to fetch; embedded credentials are not allowed.", minLength: 1 }) }, { additionalProperties: false }),
       outputSchema: webFetchOutputSchema,
       async execute(_id, params, signal, onUpdate, context) {

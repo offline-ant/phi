@@ -6,7 +6,7 @@ import { DEFAULT_MAX_LINES, truncateTail, type ExtensionAPI } from "@earendil-wo
 import { Type } from "typebox";
 import { hcKill, hcRemove, hcTerminal, hcTerminals, isHcError, type Hc, type HcTerminal } from "../../lib/hc.ts";
 import { localMachine, machineFor, remoteMachine, type Machine } from "./machine.ts";
-import { capturedArgv, commandOutput, GDB_COMMAND, logSize, outputSince, PROMPT_INTEGRATION, promptReporting, promptWarning, scanOutput, type Log } from "./panel-output.ts";
+import { capturedArgv, commandOutput, logSize, outputSince, PROMPT_INTEGRATION, PROMPT_INTEGRATION_HINT, promptReporting, promptWarning, scanOutput, type Log } from "./panel-output.ts";
 import { requireHc } from "./place.ts";
 import { childRemoteLocation, formatRemoteLocation } from "./remote-session.ts";
 import { remoteTerminalArgv, shellQuote } from "./ssh.ts";
@@ -32,6 +32,23 @@ export interface Panel {
   cursor: number;
   /** Log size when text was last typed with panel-send. */
   input?: number;
+  /** For a panel running an agent hc reports status for: its finished turns when text was last typed. */
+  turn?: number;
+}
+
+/** An agent's status as hc reports it: whether it works, and how many turns it finished. */
+export interface AgentState {
+  state: string;
+  turn: number;
+}
+
+/**
+ * Whether an agent's turn ended since `sentTurn` (its turn count when text was typed), or, without
+ * one, whether it is not working. A blocked or failed agent waits for input, so that ends it too.
+ */
+export function agentTurnEnded(agent: AgentState, sentTurn: number | undefined): boolean {
+  if (agent.state === "blocked" || agent.state === "error") return true;
+  return agent.state !== "working" && (sentTurn === undefined || agent.turn > sentTurn);
 }
 
 export function validateName(name: string): string {
@@ -58,11 +75,13 @@ const machineOf = (hc: Hc, address: string): Machine => {
 function toPanel(hc: Hc, terminal: HcTerminal): Panel {
   const machine = machineOf(hc, terminal.address);
   const input = terminal.labels["phi.input"];
+  const turn = terminal.labels["phi.turn"];
   return {
     name: terminal.labels["phi.name"], address: terminal.address, machine, terminal,
     log: { machine, file: terminal.labels["phi.log"] },
     cursor: Number(terminal.labels["phi.cursor"] ?? 0) || 0,
     ...input ? { input: Number(input) } : {},
+    ...turn ? { turn: Number(turn) } : {},
   };
 }
 
@@ -79,17 +98,19 @@ export async function requirePanel(hc: Hc, name: string, signal?: AbortSignal): 
 }
 
 /** Remember how far output was returned (and where typed input began), for every session using the panel. */
-export async function saveCursor(hc: Hc, panel: Panel, cursor: number, input?: number | null): Promise<void> {
+export async function saveCursor(hc: Hc, panel: Panel, cursor: number, input?: number | null, turn?: number | null): Promise<void> {
   const labels: Record<string, string> = { "phi.cursor": String(cursor) };
   if (input !== undefined) labels["phi.input"] = input === null ? "" : String(input);
+  if (turn !== undefined) labels["phi.turn"] = turn === null ? "" : String(turn);
   await hc.call("terminal.label", { terminal: panel.address, labels });
 }
 
 /** The panel's live state: finished terminals report their exit code. */
-export async function panelState(hc: Hc, panel: Panel, signal?: AbortSignal): Promise<{ live: boolean; exitCode?: number }> {
+export async function panelState(hc: Hc, panel: Panel, signal?: AbortSignal): Promise<{ live: boolean; exitCode?: number; agent?: AgentState }> {
   const terminal = await hcTerminal(hc, panel.address, signal);
   if (!terminal) throw new Error(`Panel '${panel.name}' (${panel.address}) is gone from hc. Close it and start a new one.`);
-  return terminal.state === "live" ? { live: true } : { live: false, ...terminal.exit_code != null && { exitCode: terminal.exit_code } };
+  if (terminal.state !== "live") return { live: false, ...terminal.exit_code != null && { exitCode: terminal.exit_code } };
+  return { live: true, ...terminal.status && { agent: { state: terminal.status.state, turn: terminal.turn ?? 0 } } };
 }
 
 /** Type into a terminal; hc refuses while a new terminal's screen settles, so retry that for a while. */
@@ -115,7 +136,7 @@ const nameSchema = Type.String({ description: "Panel name." });
 const panelFields = { name: Type.String(), terminal: Type.String() };
 
 export default function panelTools(pi: ExtensionAPI, commandGraceMs = COMMAND_GRACE_MS): void {
-  /** Prompt-mark warnings already shown to the user, once per panel and program. */
+  /** Prompt-mark warnings already given, to the model and the user: once per panel and program. */
   const notified = new Set<string>();
 
   pi.registerTool({
@@ -123,8 +144,7 @@ export default function panelTools(pi: ExtensionAPI, commandGraceMs = COMMAND_GR
     label: "Start Panel",
     description: "Start a long-running command in a named hc terminal panel: a server, watcher, or interactive program. The command runs in a bash login shell (sh without bash). "
       + "The panel ends when this Pi quits. After its command exits, its output stays readable and its name reserved until panel-close, but it accepts no more input. "
-      + `To run several commands in sequence, start an interactive shell that reports its prompt with OSC 133 marks (\`fish\` 4+, or \`bash --rcfile ${PROMPT_INTEGRATION.bash} -i\`) and send each command with panel-send, which then returns its output and exit status; wait also works. `
-      + `For gdb, start \`${GDB_COMMAND} …\` so it reports its prompt the same way. `
+      + `To run several commands in sequence, start an interactive shell or gdb that reports its prompt with OSC 133 marks (\`fish\` 4+, or \`bash --rcfile ${PROMPT_INTEGRATION.bash} -i\`); panel-send then returns each command's output and exit status, and wait sees it finish. ${PROMPT_INTEGRATION_HINT} `
       + "Use built-in bash for ordinary foreground commands. Use wait, never sleep, to react when its output, shell prompt, or exit is ready. With `on`, it runs on that hc machine and `folder` is a path there. Without `on`, when this session's tools run on an SSH host, the command runs there through `ssh -t` and `folder` is a path there. Returns the panel name.",
     parameters: Type.Object({
       name: nameSchema,
@@ -198,8 +218,8 @@ export default function panelTools(pi: ExtensionAPI, commandGraceMs = COMMAND_GR
     name: "panel-send",
     label: "Send to Panel",
     description: "Type a line of text (pasted, then Enter) or press keys (hc names: enter, esc, tab, up, ctrl+c, …) in a panel, then return the output since that input. Supply exactly one of text or keys. A panel whose command has exited accepts no input. "
-      + `Text typed at a shell or gdb prompt that emits OSC 133 prompt marks (also over ssh) returns that command's whole output (and a shell's exit status) when it finishes within ${commandGraceMs / 1000} seconds; a longer command returns its output so far and is still running, so follow it with wait. `
-      + "Keys and input to a running program return the output after a short settle; use panel-read for the screen of a full-screen program. Text sent where no shell reports its prompt returns a warning: wait without match cannot see it finish.",
+      + `Text typed at a shell or gdb prompt with OSC 133 marks (see panel-start; also over ssh) returns that command's whole output (and a shell's exit status) when it finishes within ${commandGraceMs / 1000} seconds; a longer command returns its output so far and is still running, so follow it with wait. `
+      + "Keys and input to a running program return the output after a short settle; use panel-read for the screen of a full-screen program. Text sent to an agent hc reports status for (such as Pi) needs no prompt marks: wait follows its turn. Text sent anywhere else returns a warning, once per panel and program: wait without match cannot see it finish.",
     parameters: Type.Object({
       name: nameSchema,
       text: Type.Optional(Type.String()),
@@ -227,7 +247,9 @@ export default function panelTools(pi: ExtensionAPI, commandGraceMs = COMMAND_GR
       // Only a shell idle at its prompt reports when a typed line is done.
       const atPrompt = params.text !== undefined && (await promptReporting(log, before, undefined, signal)).kind === "prompt";
       const input = before;
-      await saveCursor(hc, panel, input, params.text !== undefined ? input : undefined);
+      // An agent (hc reports its status) ends its turn instead of reporting a prompt; wait follows its turns.
+      const agent = params.text !== undefined ? (await panelState(hc, panel, signal)).agent : undefined;
+      await saveCursor(hc, panel, input, params.text !== undefined ? input : undefined, params.text !== undefined ? agent?.turn ?? null : undefined);
       const sentAt = Date.now();
       if (params.text !== undefined) await type(hc, "terminal.send", { terminal: panel.address, text: params.text, force: true }, signal);
       else await type(hc, "terminal.keys", { terminal: panel.address, keys: params.keys }, signal);
@@ -273,12 +295,13 @@ export default function panelTools(pi: ExtensionAPI, commandGraceMs = COMMAND_GR
       const size = await logSize(log, signal);
       // Keys usually interrupt or answer a program; only typed lines are commands to wait for.
       if (params.keys !== undefined) return respond("sent", await outputSince(log, input, size, signal), size);
+      if (agent) return respond("sent", await commandOutput(log, input, size, signal), size);
       const reporting = await promptReporting(log, size, input, signal);
-      const warning = promptWarning(reporting);
       const key = `${panel.address}:${reporting.kind}:${reporting.kind === "program" ? reporting.mark : ""}`;
-      if (warning && ctx.hasUI && !notified.has(key)) {
+      const warning = notified.has(key) ? undefined : promptWarning(reporting);
+      if (warning) {
         notified.add(key);
-        ctx.ui.notify(`Panel ${panel.name}: ${warning}`, "warning");
+        if (ctx.hasUI) ctx.ui.notify(`Panel ${panel.name}: ${warning}`, "warning");
       }
       return respond("sent", await commandOutput(log, input, size, signal), size, undefined, warning);
     },

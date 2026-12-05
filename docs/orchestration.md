@@ -1,6 +1,6 @@
 # Orchestration
 
-Workers (`do`, `microdo`, `delegate`), shell panels (`panel-start`,
+Workers (`do`, `microdo`), shell panels (`panel-start`,
 `panel-read`, `panel-send`, `panel-close`), `wait` and `/fork-here`, all as
 [hc](https://herdr.dev/core/) terminals, and [remote execution](#remote-execution-over-ssh-pi_remote)
 of the file and shell tools over SSH. Source: `extensions/orchestration/`, entry
@@ -37,12 +37,12 @@ reason `quit`); a crashed Pi leaves them running (`hc ls`, `hc kill`).
 
 ## Workers
 
-`do({task, resume?, on?, rank?})` continues from the conversation as it stood
-before the calling assistant message, in the current directory. `microdo({task})`
+`do({task, fresh?, folder?, resume?, on?, rank?})` continues from the conversation as it stood
+before the calling assistant message, in the current directory; with `fresh` it
+starts blank with the project instructions of `folder` (default: the current one). `microdo({task})`
 does the same and reports in at most three sentences without a retrospective; a
 task over 256 characters fails with a pointer to `do` (the limit is not shown to
-the model). `delegate({task, folder?, on?, rank?})` starts blank with
-the folder's project instructions.
+the model).
 Calls of one batch run concurrently. Workers get this Pi's active tools in the same
 order plus `do`, its model and thinking level (or a ranked model), so an inheriting
 worker's first request extends the parent's and can reuse its prompt cache.
@@ -80,13 +80,13 @@ worker's first request extends the parent's and can reuse its prompt cache.
   worker, the resume call, and a command to reopen it by hand
   (`hc run --bg [--on m] -- [env 'PI_REMOTE=<target>'] pi --session '<file>'`).
 - **Ranks.** `/delegate-models [first-rank] provider/model ...` saves
-  `delegate-models.json` in Pi's agent directory; with it, `do` and `delegate`
-  take `rank` (the first available model at that rank or above).
+  `delegate-models.json` in Pi's agent directory; with it, `do`
+  takes `rank` (the first available model at that rank or above).
   Scripts (`code`, `codemode`) may call the worker tools; nested calls fork before the outer
   model-issued call. `/codemode-delegate off` makes them model-only by saving
   `{"enabled": false}` in `codemode-delegate.json`; `on` removes the file.
 - **Context warning.** Above 90% context the first `do`/`microdo` on a branch is
-  not started and suggests `delegate`; retrying proceeds.
+  not started and suggests `do` with `fresh`; retrying proceeds.
 
 ## Panels and wait
 
@@ -104,11 +104,14 @@ command end. fish 4 emits them; bash and fish 3 source
 `osc133.gdb`. Copy these files to other machines. `panel-send` text pastes and
 presses Enter (hc waits out a person's draft); at a marked prompt it returns the
 command's output and exit status within five seconds, else what came so far
-(`running`). Keys use hc's names (`enter`, `esc`, `ctrl+c`, …). Input reaching an
-unmarked program returns a warning, once per program also as a notification.
+(`running`). Keys use hc's names (`enter`, `esc`, `ctrl+c`, …). A panel running an
+agent hc reports status for (such as Pi) needs no marks: `panel-send` records its
+finished-turn count (label `phi.turn`), and `wait` returns when a later turn ends
+or the agent blocks. Input reaching another unmarked program returns a warning,
+also as a notification, once per panel and program.
 
 `wait({panel|file|pid, match?, timeoutSeconds})` returns at a matching line, a
-panel's prompt, an exit (with hc's exit code), or the timeout (a result, not an
+panel's prompt, the end of a panel agent's turn, an exit (with hc's exit code), or the timeout (a result, not an
 error). `file` and `pid` are on this machine.
 
 ## Forks
@@ -133,8 +136,7 @@ moves. `remote.ts` replaces `read`, `write`, `edit`, `bash`, `ls` and `find` wit
 Pi's own tool definitions over remote operations (`remote-tools.ts`; `bash` keeps
 the 900-second default of `lib/bash-tool.ts`) and routes the user's `!`/`!!`
 commands through the `user_bash` hook. Relative paths resolve against the remote
-directory and `~` is the remote home. [`py`](extensions.md#py) runs through this
-`bash`, so its interpreter, code and `PY_DIR` are remote. The remote host needs
+directory and `~` is the remote home. The remote host needs
 bash, coreutils, `base64 -d` and, for `find`, `rg`; nothing of Pi is installed
 there. `PI_REMOTE` is read at startup: changing the target needs a new Pi.
 
@@ -167,10 +169,10 @@ there. `PI_REMOTE` is read at startup: changing the target needs a new Pi.
   execution: tools fail with the SSH error, the prompt says the host is
   unavailable, and the footer status shows `SSH <target> unavailable` instead of
   `SSH <destination>:<dir>/`. A later call reconnects.
-- **Children** (`remote-session.ts`): workers without `on` (`do`, `microdo`,
-  `delegate`), `/fork-here` forks and their recovery commands inherit the
+- **Children** (`remote-session.ts`): workers without `on` (`do`, `microdo`),
+  `/fork-here` forks and their recovery commands inherit the
   target. hc builds a terminal's environment from the core's, so the parent
-  passes `PI_REMOTE=<destination>:<absolute dir>/` explicitly; a `delegate` or
+  passes `PI_REMOTE=<destination>:<absolute dir>/` explicitly; a fresh `do` or
   fork `folder` is a path on the remote host, relative to its directory, and the
   child's Pi starts in this Pi's local directory. Workers record the target
   (`phi:worker` `remote`) and `do({resume})` restores it. Workers with `on` run

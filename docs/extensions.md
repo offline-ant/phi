@@ -9,7 +9,6 @@ option needs an hc terminal and phi's orchestration. Tests:
 |---|---|---|
 | `ask` | `ask` | One TUI form for the model's questions |
 | `safety` | `bash`, `edit`, `write` | 900 s default bash timeout, post-write lints, `/exec-lints` command lints |
-| `py` | `py` | One-off Python scripts through `uv` |
 | `session` | `prompt_history`, `self_compact` | `/tools`, the prompt after an unrecovered error |
 | `ui` | | `#` snippets, plain working text, `/cwd`, `/vim`, `/copy-quote` |
 | `git` | | `/git-commit`, `/worktree` |
@@ -44,7 +43,7 @@ orchestration:
   the interface the branch runs. Workers record their parent's.
 
 `exec-lints` also inspects orchestration's `panel-start` and `panel-send`
-commands and points to its `wait`, `do` and `delegate` tools.
+commands and points to its `wait` and `do` tools.
 
 ## ask
 
@@ -74,7 +73,7 @@ Codemode scripts may call `ask`.
   script is checked in the environment `uv` selects for it; unresolved imports
   explain how to expose them), `shellcheck` for shell scripts. The `edit`
   guideline steers file changes away from bash.
-- `/exec-lints` toggles command lints on `bash`, `py`, `panel-start` and
+- `/exec-lints` toggles command lints on `bash`, `panel-start` and
   `panel-send`:
   - git and pipe-tail guards;
   - the first standalone local `grep` is blocked once in favor of `rg`;
@@ -84,7 +83,7 @@ Codemode scripts may call `ask`.
     `sed -i`, `perl -i` or a `cat`/`tee` heredoc is blocked with a reminder to
     use `edit` or `write`; later ones pass;
   - `pi` launches with `--no-session`, `-p` or `--print` are always blocked,
-    pointing to `do`/`delegate`, or to `ask` when spawning failed.
+    pointing to `do`, or to `ask` when spawning failed.
 
   Commands of 120 characters or more skip every lint except the git guards, the
   Pi launch guard and the rewrite reminder. This is command inspection, not a
@@ -93,36 +92,6 @@ Codemode scripts may call `ask`.
   `bash`, `edit` and `write` run over SSH with the same 900-second default and
   no post-write lints: local linters cannot see the remote files. Command lints
   still apply.
-
-## py
-
-`py({code, dependencies?, timeout?})` runs source in a fresh interpreter; use
-`print()` for results. Nothing survives between calls. Each call gets a private
-folder `${XDG_RUNTIME_DIR:-/tmp}/pi-py-<uid>/<id>` (mode 0700) holding
-`input.py` and the combined `output`, exported to the script as `PY_DIR` and
-reported in the result; later calls reuse results by loading files saved there.
-A base folder that is a symlink or owned by another user is refused.
-
-The tool is on by default and can be toggled in `/tools`; `bash` must be
-enabled, since py runs through Pi's nested bash tool (hooks, streaming,
-cancellation, timeouts and output recovery included). Under `PI_REMOTE` that
-bash runs over SSH, so the interpreter, `uv`, the code and `PY_DIR` are on the
-remote host; `py.json` stays local.
-
-`uv run` uses an isolated environment and an installed interpreter; Python is
-never downloaded, and the project environment, dependencies and lockfile are not
-used. Bytecode writes, uv configuration and `.env` files are ignored. Optional
-`dependencies` are named registry requirements (extras and version comparisons;
-no URLs, paths, editable installs or markers). They must be allowed by the
-user's `<agentDir>/py.json`, for example `{"dependencies": ["numpy", "pandas"]}`,
-read on every call; a missing file allows none and an invalid one fails closed.
-The agent must not change that policy. All resolved packages, transitive ones
-included, have a 30-day upload cooldown (`--exclude-newer 30d`) and install from
-wheels only (`--no-build`). These controls are not a sandbox.
-
-Direct calls show combined output; codemode receives `output`, `truncated`,
-optional `full_output_path`, `exit_code` and `wall_time_seconds`. Model-facing
-output keeps the last 2,000 lines or 50 KB.
 
 ## session
 
@@ -212,9 +181,9 @@ Each session runs one of two interfaces, recorded on its branch as
 - **minimal** (the default): the model gets `bash`, `code` and a short preamble
   (`PREAMBLE` in `extensions/interface/index.ts`) in place of Pi's preamble,
   tool list, rules and docs sections. Project context, skills, cwd and named
-  sections stay. `code` is Pi's codemode under its own name: its description
-  lists the callable tools by name and says to read each with
-  `describeTool(name)` before its first use; `describeTool()` shows a tool's
+  sections stay. `code` is Pi's codemode under its own name, with a shorter
+  description of its own that lists the callable tools by script name
+  (`panel_start`) and says `describeTool(name)` returns a tool's declaration; `describeTool()` shows a tool's
   description without its prompt guidelines, which are rules for the full
   interface; a nested result with `terminate` (`self_compact`) ends the run
   after a script that did not fail. Every other active tool stays callable

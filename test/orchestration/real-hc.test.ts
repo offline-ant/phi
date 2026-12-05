@@ -44,7 +44,7 @@ test("a real worker and panel in a disposable hc core", { skip: process.env.REAL
   const agentDir = path.join(home, "agent");
   const cwd = path.join(home, "work");
   fs.mkdirSync(cwd, { recursive: true });
-  const prepared = prepareSession({ cwd, sessionDir: path.join(agentDir, "sessions"), extra: (session) => workerEntries(session, { tool: "delegate" }, "test", "full") });
+  const prepared = prepareSession({ cwd, sessionDir: path.join(agentDir, "sessions"), extra: (session) => workerEntries(session, { tool: "do", context: "project" }, "test", "full") });
   fs.mkdirSync(path.dirname(prepared.sessionFile), { recursive: true });
   fs.writeFileSync(prepared.sessionFile, prepared.text);
   const artifactDir = tempDir("phi-worker-");
@@ -52,7 +52,7 @@ test("a real worker and panel in a disposable hc core", { skip: process.env.REAL
   const request: WorkerRequest = { id: "real", prompt, tools: ["read"], model: { provider: "fx", id: "one" }, thinkingLevel: "off", resultPolicy: "retrospective" };
   fs.writeFileSync(artifact(artifactDir, "request.json"), JSON.stringify(request));
   const result = await withEnv({ PHI_PI: piCli }, () => runWorker({
-    hc, parent, machine: localMachine, id: "real", name: "delegate-real", title: "Real", cwd, sessionFile: prepared.sessionFile,
+    hc, parent, machine: localMachine, id: "real", name: "do-real", title: "Real", cwd, sessionFile: prepared.sessionFile,
     args: ["--provider", "fx", "--model", "one", "--thinking", "off", "--offline", "--no-extensions",
       "-e", path.join(root, "test/orchestration/faux.ts"), "-e", path.join(root, "extensions/orchestration/index.ts")],
     env: { PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1" }, artifactDir, prompt,

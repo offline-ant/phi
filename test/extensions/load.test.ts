@@ -7,7 +7,7 @@ import test from "node:test";
 import { DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-coding-agent";
 
 const ROOT = resolve(import.meta.dirname, "../..");
-const AREAS = ["ask", "safety", "py", "session", "ui", "git", "context", "workboard", "document-flow-review", "interface"];
+const AREAS = ["ask", "safety", "session", "ui", "git", "context", "workboard", "document-flow-review", "interface"];
 
 test("each area loads as TypeScript through Pi and registers its tools and commands", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "phi-load-"));
@@ -25,7 +25,7 @@ test("each area loads as TypeScript through Pi and registers its tools and comma
   assert.equal(extensions.length, AREAS.length);
   const tools = new Set(extensions.flatMap((extension) => [...extension.tools.keys()]));
   const commands = new Set(extensions.flatMap((extension) => [...extension.commands.keys()]));
-  for (const tool of ["ask", "bash", "edit", "write", "py", "prompt_history", "self_compact", "document_flow_review", "code"]) assert.ok(tools.has(tool), tool);
+  for (const tool of ["ask", "bash", "edit", "write", "prompt_history", "self_compact", "document_flow_review", "code"]) assert.ok(tools.has(tool), tool);
   for (const command of ["tools", "cwd", "vim", "copy-quote", "git-commit", "worktree", "init-agents-md", "exec-lints", "new-workboard", "document-flow-review"]) {
     assert.ok(commands.has(command), command);
   }

@@ -1,5 +1,5 @@
 // A real Pi SDK session with PI_REMOTE: tools reach the fake ssh's "remote" host, phi's local bash, lints and
-// AGENTS.d stand down, py runs through the remote bash, and an unreachable target never runs anything locally.
+// AGENTS.d stand down, and an unreachable target never runs anything locally.
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -8,7 +8,6 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall, InMemoryCredentialSto
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import agentsD from "../../extensions/context/agents-d.ts";
 import remoteExtension, { REMOTE_ENTRY } from "../../extensions/orchestration/remote.ts";
-import pyExtension from "../../extensions/py/index.ts";
 import safety from "../../extensions/safety/index.ts";
 import { installSshStub, setSessionRemote } from "./ssh-stub.ts";
 
@@ -31,12 +30,12 @@ async function session(t: TestContext, spec: (home: string) => string | undefine
   const loader = new DefaultResourceLoader({
     cwd: local, agentDir, settingsManager, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true,
     // phi's own bash and edit come first: under PI_REMOTE they must stand down, not win.
-    extensionFactories: [(pi) => pi.registerProvider(faux.provider), safety, agentsD, pyExtension, remoteExtension],
+    extensionFactories: [(pi) => pi.registerProvider(faux.provider), safety, agentsD, remoteExtension],
   });
   await loader.reload();
   const created = await createAgentSession({
     cwd: local, agentDir, modelRuntime, settingsManager, resourceLoader: loader,
-    model: faux.getModel(), tools: ["read", "bash", "edit", "grep", "py"],
+    model: faux.getModel(), tools: ["read", "bash", "edit", "grep"],
     sessionManager: SessionManager.create(local, path.join(stub.root, "sessions")),
   });
   assert.deepEqual(created.extensionsResult.errors, []);
@@ -68,11 +67,10 @@ test("a remote session runs tools over ssh and describes the remote project", { 
     },
     fauxAssistantMessage(fauxToolCall("grep", { pattern: "x" }), { stopReason: "toolUse" }),
     fauxAssistantMessage(fauxToolCall("edit", { path: "a.txt", edits: [{ oldText: "one", newText: "two" }] }), { stopReason: "toolUse" }),
-    fauxAssistantMessage(fauxToolCall("py", { code: "import os; print(os.getcwd())" }), { stopReason: "toolUse" }),
     fauxAssistantMessage("done"),
   ]);
   assert.ok(!f.session.getActiveToolNames().includes("grep"), "grep is deactivated in remote sessions");
-  f.session.setActiveToolsByName(["read", "bash", "edit", "grep", "py"]);
+  f.session.setActiveToolsByName(["read", "bash", "edit", "grep"]);
   await f.session.prompt("Where are you?");
   const results = f.session.messages.filter((message) => message.role === "toolResult");
   assert.match(JSON.stringify(results[0]?.content), new RegExp(remote));
@@ -80,8 +78,6 @@ test("a remote session runs tools over ssh and describes the remote project", { 
   assert.match(JSON.stringify(results[1]?.content), /Use rg through bash/);
   assert.equal(results[2]?.isError, false, JSON.stringify(results[2]));
   assert.equal(fs.readFileSync(path.join(remote, "a.txt"), "utf8"), "two\n");
-  assert.equal(results[3]?.isError, false, JSON.stringify(results[3]));
-  assert.match(JSON.stringify(results[3]?.content), new RegExp(`${remote}\\\\n`), "py runs in the remote directory");
   assert.match(systemPrompt, new RegExp(`<cwd>\\n${remote}\\n</cwd>`));
   assert.match(systemPrompt, /REMOTE PROJECT RULES/);
   assert.match(systemPrompt, /REMOTE AGENTS\.D/);

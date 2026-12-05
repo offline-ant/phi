@@ -17,7 +17,7 @@ export const SIMPLIFY_SUFFIX =
   "Before changing anything, propose what can be deleted, inlined, merged, renamed, or not built. Prefer the smallest clean end state over options, compatibility layers, and abstractions that do not pull their weight. Show concrete simplifications and ask about material design choices; wait for approval before implementing them.";
 
 export const DELEGATE_REVIEW_SUFFIX =
-  "Use delegate (request a different model with rank if configured) for a generic review of this, requesting only issues and potential improvements, not narrowing of the requested scope unless that removes substantial complexity. Then evaluate its suggestions: apply clearly good ones, ignore bad ones, and ask me about anything uncertain.";
+  "Use do with fresh (request a different model with rank if configured) for a generic review of this, requesting only issues and potential improvements, not narrowing of the requested scope unless that removes substantial complexity. Then evaluate its suggestions: apply clearly good ones, ignore bad ones, and ask me about anything uncertain.";
 
 export const TS_SUFFIX = "Thoughts? Suggestions?";
 
@@ -29,7 +29,7 @@ Verify each returned result before continuing. Finish with the parent-facing out
 
 export const SUPERVISE_SNIPPET = `Use do to execute the plan in serial phases. State each phase's goal, scope, and what to return; do not repeat established context.
 
-Wait for each result before sending follow-up work. Verify progress and correct quick fixes or wrong architecture. If context pressure requires a fresh worker, preserve decisions, changed files, checks, blockers, and next actions in handoff.md, then use delegate with a complete brief. Do not mention supervision unless it affects the task.
+Wait for each result before sending follow-up work. Verify progress and correct quick fixes or wrong architecture. If context pressure requires a fresh worker, preserve decisions, changed files, checks, blockers, and next actions in handoff.md, then use do with fresh and a complete brief. Do not mention supervision unless it affects the task.
 
 Stop when feasible scope and relevant validation/docs are complete or a material decision/external blocker is documented. Commit only if explicitly requested.`;
 
@@ -88,7 +88,7 @@ export const SNIPPETS: PromptSnippet[] = [
   {
     key: "delegate-review",
     value: DELEGATE_REVIEW_SUFFIX,
-    description: "Insert the delegate review suffix",
+    description: "Insert the fresh-worker review suffix",
   },
   {
     key: "ts",

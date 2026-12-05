@@ -1,6 +1,6 @@
 ---
 name: saved-sessions
-description: Find saved Pi conversations by title, ID, or message text, and reopen one in a new hc terminal. Use for past sessions, not for live agents (hc ls) or stopped workers (do resume).
+description: Find a saved Pi conversation and reopen it in a new hc terminal.
 ---
 
 # Saved sessions

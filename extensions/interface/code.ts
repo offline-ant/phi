@@ -1,12 +1,22 @@
 // `code`: Pi's codemode under its own name, declaring only itself and bash; scripts reach every other tool by name.
+import { join } from "node:path";
 import {
   createCodemodeExtension,
+  getDocsPath,
   type ExtensionAPI,
   type ExtensionToolContext,
   type ToolDefinition,
   type ToolLoadout,
   type ToolLoadoutChanges,
 } from "@earendil-works/pi-coding-agent";
+
+/** What scripts can do, in place of Pi's codemode description. */
+const DESCRIPTION = [
+  "Run JavaScript in a QuickJS sandbox. The input is raw source, run as an async function body (top-level await and return work); there is no Node, file system, network or timers.",
+  "- `await tools.<name>(args)` runs a tool. It resolves to a string, or to an object when the tool declares one (also on failure, so check its fields); otherwise a failure rejects with an Error. Calls still running when the script ends are cancelled.",
+  "- `return`, `text()`, `console.log()` and `image()` add output. `store(key, value)` and `load(key)` keep JSON values across calls. An optional first line `// @options: {\"max_output_tokens\": 10000, \"timeout_ms\": 60000}` sets limits.",
+  `- \`await describeTool(name)\` returns a tool's description and TypeScript declaration. \`models\` runs classifiers and image models (${join(getDocsPath(), "codemode.md")}).`,
+].join("\n");
 
 /**
  * The script tool's name. Pi has no command-line option to turn off its built-in `codemode`, which
@@ -21,8 +31,8 @@ export const DECLARED_TOOLS: readonly string[] = ["bash", CODE_TOOL];
 
 /**
  * Registers Pi's own codemode as {@link CODE_TOOL}, model-only and inactive by default, with these
- * changes: every declared tool except bash is hidden; the description lists the callable tools by
- * name instead of declaring them; `describeTool()` shows descriptions without prompt guidelines,
+ * changes: every declared tool except bash is hidden; the description is {@link DESCRIPTION} and
+ * the callable tools by script name, instead of Pi's text and their declarations; `describeTool()` shows descriptions without prompt guidelines,
  * which are rules for the full interface; and a nested result that ends the run (such as
  * `self_compact`) ends it after the script.
  */
@@ -40,13 +50,11 @@ export default function code(pi: ExtensionAPI): void {
 }
 
 function present(tool: ToolDefinition): ToolDefinition {
-  const prepare = tool.prepareLoadout;
-  if (!prepare) throw new Error("Pi's codemode no longer defines prepareLoadout; the minimal interface needs it to hide tools.");
   return {
     ...tool,
     name: CODE_TOOL,
     label: CODE_TOOL,
-    prepareLoadout: (loadout) => presentLoadout(loadout, prepare(loadout)),
+    prepareLoadout: presentLoadout,
     async execute(toolCallId, params, signal, onUpdate, ctx) {
       let terminate = false;
       const result = await tool.execute(toolCallId, params, signal, onUpdate, scriptContext(ctx, () => { terminate = true; }));
@@ -56,23 +64,22 @@ function present(tool: ToolDefinition): ToolDefinition {
   };
 }
 
-const NESTED_TOOLS = "\n\nNested tools:";
-
-function presentLoadout(loadout: ToolLoadout, changes: ToolLoadoutChanges | undefined): ToolLoadoutChanges {
-  // Pi's codemode names its own description entry by its own name.
-  const base = changes?.descriptions?.[CODEMODE_TOOL];
-  if (base === undefined) throw new Error("Pi's codemode returned no description of itself.");
-  const end = base.indexOf(NESTED_TOOLS);
+function presentLoadout(loadout: ToolLoadout): ToolLoadoutChanges {
   // Script tools are model-only, so neither code nor codemode is callable.
-  const names = loadout.callable.filter((tool) => loadout.getExposure(tool.name) !== "deferred").map((tool) => tool.name);
-  const listing = names.length === 0
-    ? "Find tools with `searchTools()`."
-    : `Tools: ${names.join(", ")}. Before a tool's first use, read its description, arguments and result with \`await describeTool(name)\`. \`searchTools()\` finds tools that are not listed, such as MCP tools.`;
+  // Listed as scripts call them: `tools.panel_start`, not `tools.panel-start` (a subtraction).
+  const names = loadout.callable.filter((tool) => loadout.getExposure(tool.name) !== "deferred").map((tool) => scriptName(tool.name));
+  const deferred = loadout.registered.some((tool) => loadout.getExposure(tool.name) === "deferred");
+  const listing = `Tools: ${names.join(", ")}.${deferred ? " `await searchTools(query)` finds MCP tools, which are not listed." : ""}`;
   return {
-    descriptions: { [CODE_TOOL]: `${end < 0 ? base : base.slice(0, end)}\n\n${listing}` },
+    descriptions: { [CODE_TOOL]: `${DESCRIPTION}\n\n${listing}` },
     // Model-only tools are not callable, so hiding them removes them.
     hiddenDeclarations: loadout.declared.map((tool) => tool.name).filter((name) => !DECLARED_TOOLS.includes(name)),
   };
+}
+
+/** A tool's name as a script identifier, as Pi's codemode maps it: other characters become `_`. */
+function scriptName(name: string): string {
+  return name.replace(/[^A-Za-z0-9_$]/g, "_");
 }
 
 /** The script's context, whose nested results that end the run call `ended`. */

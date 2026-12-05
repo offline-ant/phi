@@ -59,7 +59,7 @@ function fakeSession(branch: unknown[], savedDefault?: unknown): FakeSession {
   const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
   const session: FakeSession = {
     active: undefined,
-    registered: ["read", "ask", "do", "microdo", "delegate", "codemode", "tool_search"],
+    registered: ["read", "ask", "do", "microdo", "codemode", "tool_search"],
     branch,
     emit: async (event) => {
       await handlers.get(event)?.({}, { cwd: "/tmp", sessionManager: { getBranch: () => session.branch } });

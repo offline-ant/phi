@@ -72,7 +72,7 @@ export function renderRemoteAgentsD(location: RemoteLocation, context: RemoteCon
 export function remoteSectionText(location: RemoteLocation): string {
   return [
     `Tools run on the remote host ${location.destination} over SSH, in ${location.cwd}.`,
-    "read, write, edit, bash, ls, find, py and the user's ! commands access only that host's files and processes; paths are remote paths and ~ is the remote home.",
+    "read, write, edit, bash, ls, find and the user's ! commands access only that host's files and processes; paths are remote paths and ~ is the remote home.",
     "Panels and workers started without `on` run their commands and tools on that host too; their folders are remote paths.",
     "Pi itself, its session, models, browser and web tools run on the local machine; local paths mentioned elsewhere in this prompt (such as Pi documentation) are not reachable through these tools.",
     "The grep tool is unavailable; use rg through bash.",

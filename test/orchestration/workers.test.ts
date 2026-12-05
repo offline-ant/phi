@@ -137,10 +137,10 @@ test("workers and forks here inherit this session's SSH target with remote folde
   assert.match(done.content[0].text, new RegExp(`Tools run on box:${project}/ over SSH`));
   assert.equal(done.details.sessionCommand, `hc run --bg -- env 'PI_REMOTE=box:${project}/' pi --session '${done.details.sessionFile}'`);
 
-  await call("delegate", "call-2", { task: "Standalone", folder: "sub" });
+  await call("do", "call-2", { task: "Standalone", fresh: true, folder: "sub" });
   assert.equal(runs()[1].env.PI_REMOTE, `box:${project}/sub/`, "a folder is a path on the SSH host");
 
-  const elsewhere = await call("delegate", "call-3", { task: "There", on: "vps" });
+  const elsewhere = await call("do", "call-3", { task: "There", fresh: true, on: "vps" });
   assert.equal(runs()[2].on, "vps");
   assert.equal(runs()[2].env.PI_REMOTE, undefined);
   assert.equal(elsewhere.structuredContent.remote, undefined);
@@ -187,12 +187,16 @@ test("a worker that exits without a result fails with its last reply; cancellati
   assert.ok(hc.calls.some((call) => call.method === "terminal.kill"), "the worker's terminal was ended");
 });
 
-test("worker tools refuse undeclared arguments and resume with rank", async () => {
+test("worker tools refuse undeclared arguments, folder without fresh, and resume with rank or fresh", async () => {
   const pi = fakePi();
   workerTools(pi.api);
   const tool = pi.state.tools.get("do");
   assert.throws(() => tool.prepareArguments({ task: "x", rank: 1 }), /Configure \/delegate-models/);
-  assert.throws(() => tool.prepareArguments({ task: "x", folder: "y" }), /does not accept 'folder'/);
+  assert.throws(() => tool.prepareArguments({ task: "x", folder: "y" }), /folder needs fresh/);
+  assert.equal(tool.prepareArguments({ task: "x", fresh: true, folder: "y" }).folder, "y");
+  assert.throws(() => tool.prepareArguments({ task: "x", resume: "do-a", fresh: true }), /cannot be combined/);
+  assert.throws(() => pi.state.tools.get("microdo").prepareArguments({ task: "x", fresh: true }), /does not accept 'fresh'/);
+  assert.equal(pi.state.tools.get("delegate"), undefined, "do with fresh replaces delegate");
   const microdo = pi.state.tools.get("microdo");
   assert.equal(microdo.parameters.properties.task.maxLength, undefined, "the microdo limit is not advertised");
   assert.equal(microdo.prepareArguments({ task: "x".repeat(256) }).task.length, 256);

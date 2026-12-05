@@ -9,15 +9,14 @@ test("review snippets request ranked models when configured and use the intended
   for (const text of [DELEGATE_REVIEW_SUFFIX, DELEGATE_PROGRESS_SNIPPET, ENRICH_SNIPPET, SUPERVISE_SNIPPET]) {
     assert.doesNotMatch(text, /context\s*[:=]|retrospective/i);
   }
-  assert.match(DELEGATE_REVIEW_SUFFIX, /^Use delegate/);
+  assert.match(DELEGATE_REVIEW_SUFFIX, /^Use do with fresh/);
   for (const text of [DELEGATE_REVIEW_SUFFIX, DELEGATE_PROGRESS_SNIPPET, ENRICH_SNIPPET]) {
     assert.match(text, /request a different model with rank if configured/);
   }
-  assert.doesNotMatch(DELEGATE_REVIEW_SUFFIX, /\bdo\b/);
   assert.match(ENRICH_SNIPPET, /\bdo\b/);
   assert.match(DELEGATE_PROGRESS_SNIPPET, /^Use do/);
   assert.match(SUPERVISE_SNIPPET, /^Use do/);
-  assert.match(SUPERVISE_SNIPPET, /delegate with a complete brief/);
+  assert.match(SUPERVISE_SNIPPET, /do with fresh and a complete brief/);
   assert.doesNotMatch(SUPERVISE_SNIPPET, /\d+%/);
 });
 
