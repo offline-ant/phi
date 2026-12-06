@@ -9,7 +9,7 @@ speaker and notifications to every machine its hc core reaches.
 | Area | What it gives | Docs |
 |---|---|---|
 | Orchestration | `do` workers (from this conversation or `fresh`); shell panels; `wait`; `/fork-here`; `/orchestration` | [docs/orchestration.md](docs/orchestration.md) |
-| Extensions | `ask`, bash and lint safety, `/tools`, prompt history, self-compact, snippets, `/git-commit`, `/worktree`, `AGENTS.d`, `/init-agents-md`, workboard, document-flow review; the minimal (default) or full interface and `mapi` | [docs/extensions.md](docs/extensions.md) |
+| Extensions | `ask`, bash and lint safety, `/tools`, the session-log `memory` prompt section, self-compact, snippets, `/git-commit`, `/worktree`, `AGENTS.d`, `/init-agents-md`, workboard, document-flow review; the minimal (default) or full interface and `mapi` | [docs/extensions.md](docs/extensions.md) |
 | Browser | `browser`, `web_fetch`, `web_search`, `web_snapshot_read` on Chromium or Firefox, shared named tabs, snapshots | [docs/browser.md](docs/browser.md) |
 | Sound | dictation, `/speak` and the `speak` tool, `pi-sound` | [docs/sound.md](docs/sound.md) |
 | Desktop | `phi share`, `phi app`, `phi install-app`; the Herdr app layout with the usage chip and the dictation button | [docs/desktop.md](docs/desktop.md), [herdr-app/README.md](herdr-app/README.md) |
@@ -18,7 +18,7 @@ speaker and notifications to every machine its hc core reaches.
 ## Install (agents' user)
 
 ```sh
-git clone ssh://git@code.roelof.solar/rs/phi.git ~/Projects/pi/phi
+git clone https://github.com/offline-ant/phi.git ~/Projects/pi/phi
 cd ~/Projects/pi/phi && npm install --ignore-scripts
 pi install "$PWD"
 ln -s "$PWD"/bin/{mapi,pi-sound,pi-usage,herdr-dictate} ~/.local/bin/
@@ -37,3 +37,8 @@ panels on a disposable hc core.
 
 phi replaces [Phimacs](https://github.com/offline-ant/phimacs) and ports its ideas
 without its Emacs, tmux, Herdr TUI, pimux and Tau parts.
+
+## License
+
+MIT ([LICENSE](LICENSE)), except the modified Herdr app files in `herdr-app/` and the
+Herdr notification sounds in `extensions/sound/sounds/`, which keep Apache-2.0.

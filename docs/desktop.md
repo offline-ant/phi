@@ -1,7 +1,7 @@
 # The desktop: Herdr app and device sharing
 
 The agents run as their own user (here `claude`) in hc terminals, on this computer and on
-other machines. You sit at a desktop as another user (here `rs`). That desktop runs the
+other machines. You sit at a desktop as another user. That desktop runs the
 Herdr app, whose hc core reaches every machine over SSH, and lends its microphone, speaker
 and notifications to all of them with `phi share`. `bin/phi` is that desktop user's command;
 it is one standalone bash script, so the desktop user needs no access to the phi checkout.
@@ -29,7 +29,7 @@ Each agents' machine needs phi's `pi-sound`, `herdr-dictate` and `pi-usage` on i
 `phi share` must run inside your graphical login session. The microphone and speaker belong to
 that session's PulseAudio or PipeWire server, and notifications to its D-Bus session bus; both
 are found through the session's environment (`XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`,
-`WAYLAND_DISPLAY`). A shell from `su - rs` or `ssh rs@…` has none of them, so a share started
+`WAYLAND_DISPLAY`). A shell from `su - <you>` or `ssh <you>@…` has none of them, so a share started
 there records nothing and shows no notifications. The Herdr app likewise needs the desktop:
 dictated text is pasted through the window's Wayland clipboard (`wl-copy`).
 
@@ -41,7 +41,7 @@ So start the share from the desktop's autostart and open the app from its menu. 
 Type=Application
 Name=phi share
 Comment=Lend this microphone, speaker and notifications to every hc machine
-Exec=/home/rs/.local/bin/phi share
+Exec=sh -c 'exec "$HOME/.local/bin/phi" share'
 X-KDE-autostart-phase=2
 NoDisplay=true
 ```
