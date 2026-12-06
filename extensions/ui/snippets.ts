@@ -23,7 +23,7 @@ export const TS_SUFFIX = "Thoughts? Suggestions?";
 
 export const DELEGATE_PROGRESS_SNIPPET = `Use do to execute the feasible plan. Start with one cohesive do call; add serial calls only after a result exposes remaining work, a blocker, or a handoff. Never run dependent or overlapping edits in parallel.
 
-Each call should make the in-scope code/docs changes, run relevant checks, and update workboard.md when applicable. If it materially changes a plan, review that plan with do (request a different model with rank if configured) and triage the result before execution. Move unresolved material choices to needs-decision with a scratch/decisions artifact.
+Each call should make the in-scope code/docs changes and run relevant checks. If it materially changes a plan, review that plan with do (request a different model with rank if configured) and triage the result before execution.
 
 Verify each returned result before continuing. Finish with the parent-facing outcome: required changed files, checks, evidence, caveats, blockers, and next actions. Omit introductions, repetition, and optional background first. Stop only when feasible scope is complete or a real decision/external blocker is documented.`;
 
@@ -47,14 +47,6 @@ Check:
 6. User decision points: what choice materially affects public API, persistence, protocol semantics, or long-term architecture?
 
 Return the recommended shape, avoided abstractions/shims, state ownership, semantic risks, names to remove/rename, and material questions. Preserve required evidence and caveats; omit introductions and repetition. Do not implement until this review is done.`;
-
-export const ENRICH_SNIPPET = `Perform an enrichment pass only. Do not implement source changes or authority-doc changes.
-
-Read the relevant required-reading, handoff, plans, and current code/docs for this topic. If you write or materially change a plan, use do (request a different model with rank if configured) for a generic review before finishing, then triage the review in the same pass: apply clearly good suggestions, ignore bad ones, and split real unresolved questions into needs-decision with a scratch/decisions artifact.
-
-Return the factual state with file references, stale/contradictory docs, open design questions, local versus human decisions, overcomplication risks, and the exact workboard.md update. Preserve evidence, caveats, blockers, and next actions; omit introductions and repetition. Usually move executable work to ready and material unresolved choices to needs-decision.
-
-Separate facts, inferences, and guesses. Do not edit source code or authority docs during enrichment.`;
 
 export const DISTILL_SNIPPET = `Before finishing, distill durable facts from this work.
 
@@ -109,11 +101,6 @@ export const SNIPPETS: PromptSnippet[] = [
     key: "api-review",
     value: API_REVIEW_SNIPPET,
     description: "Insert API/architecture review instructions",
-  },
-  {
-    key: "enrich",
-    value: ENRICH_SNIPPET,
-    description: "Insert enrichment instructions",
   },
   {
     key: "distill",

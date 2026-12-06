@@ -34,7 +34,6 @@
       "./extensions/ui/index.ts",
       "./extensions/git/index.ts",
       "./extensions/context/index.ts",
-      "./extensions/workboard/index.ts",
       "./extensions/document-flow-review/index.ts",
       "./extensions/browser/extension.ts",
       "./extensions/sound/extension.ts",

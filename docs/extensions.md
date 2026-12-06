@@ -13,7 +13,6 @@ option needs an hc terminal and phi's orchestration. Tests:
 | `ui` | | `#` snippets, plain working text, `/cwd`, `/vim`, `/copy-quote` |
 | `git` | | `/git-commit`, `/worktree` |
 | `context` | | `AGENTS.d/` auto-loading, `/init-agents-md` |
-| `workboard` | | `workboard.md` context, `/new-workboard` |
 | `document-flow-review` | `document_flow_review` (inactive by default) | `/document-flow-review` |
 | `interface` | `code` | The minimal (default) or full interface, `--interface`; `mapi` |
 
@@ -113,8 +112,10 @@ Codemode scripts may call `ask`.
   never retries; a failure is reported and work stops. A `code` script alone in
   its batch may call it last: the handoff then belongs to the `code` call, whose
   result ends the run. Pi's `codemode` does not end the run, so from its
-  scripts the handoff is skipped with a report. From 69% context usage a
-  reminder is added to each model request, not saved. Adapted from
+  scripts the handoff is skipped with a report. The first turn that ends at 69%
+  context usage or more saves a visible reminder, marked as automatic and
+  ignorable, once per compaction cycle. It stays in place, so later requests do
+  not edit earlier input (OpenAI drops reasoning after such an edit). Adapted from
   [disler/self-compact-pi-agent](https://github.com/disler/self-compact-pi-agent) (MIT).
 - When a run ends in an error nothing else recovers from (after Pi's retries
   and compaction), a dialog shows the error: **Continue** sends `continue`;
@@ -126,7 +127,7 @@ Codemode scripts may call `ask`.
 
 - `#key` completes to a prompt snippet: `#principles`, `#cut`, `#simplify`,
   `#delegate-review`, `#ts`, `#delegate-progress`, `#supervise`,
-  `#api-review`, `#enrich`, `#distill` (see `extensions/ui/snippets.ts`).
+  `#api-review`, `#distill` (see `extensions/ui/snippets.ts`).
 - The working status is the plain text `Working...`, without a spinner.
 - `/cwd <path>` switches Pi's working directory.
 - `/vim` opens the conversation in `$VISUAL`/`$EDITOR`/`vim`; changed lines are
@@ -165,13 +166,6 @@ reads Markdown in 3–6-sentence units and assesses whether each follows from
 what came before: flow, definitions, transitions, contradictions and late
 information, not factual truth. The session, metadata and review are saved
 under `scratch/document-flow-review/` in the working directory.
-
-## Workboard
-
-`/new-workboard` creates `workboard.md`; when it exists in the working
-directory it is loaded into the agent's context as active state. Its sections
-(`needs-enrichment`, `needs-decision`, `ready`, `implementing`,
-`needs-distill`, `previous-done`) hold active state, not a backlog.
 
 ## Interface
 

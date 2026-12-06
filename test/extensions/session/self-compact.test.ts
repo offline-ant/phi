@@ -15,7 +15,7 @@ import {
   type AgentSession, type CreateAgentSessionRuntimeFactory, type ExtensionFactory, type SessionEntry, type Theme,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import selfCompact, { SELF_COMPACT_MESSAGE, SELF_COMPACT_TOOL, SUMMARY_INSTRUCTIONS } from "../../../extensions/session/self-compact.ts";
+import selfCompact, { SELF_COMPACT_MESSAGE, SELF_COMPACT_REMINDER, SELF_COMPACT_TOOL, SUMMARY_INSTRUCTIONS } from "../../../extensions/session/self-compact.ts";
 import { SELF_COMPACT_HANDOFF_EVENT, type SelfCompactHandoff } from "../../../lib/events.ts";
 
 initTheme("dark");
@@ -287,27 +287,56 @@ test("cancelling compaction commits nothing, reports it, and does not continue",
   assert.match(reports[0]!, /^Self-compaction failed: /);
 });
 
-test("the reminder appears only at or above the threshold and only for the working request", { timeout: 20_000 }, async (t) => {
+test("from the threshold one visible reminder is saved per compaction cycle and repeated in place", { timeout: 20_000 }, async (t) => {
   const f = await fixture(t);
   let percent: number | null = null;
   t.mock.method(f.session, "getContextUsage", () => ({ tokens: percent === null ? null : percent * 1_000, contextWindow: 100_000, percent }));
-  await f.run("a", [fauxAssistantMessage("ok")]);
-  for (const usage of [60, 68.9, 69, 75]) {
-    percent = usage;
-    await f.run(`usage ${usage}`, [fauxAssistantMessage("ok")]);
-  }
+  const reminderText = "Automatic notice from the self_compact extension, not from the user; ignore it if it does not apply. Context usage has grown significantly. If the original user request is nearly complete, finish it without using self_compact. If your work requires everything in current context continue the work. If the context contains a lot of irrelevant information, call self_compact alone, or last in a `code` script alone in its batch, with your handoff note on how to continue.";
+  const noopCall = (id: string) => fauxAssistantMessage(fauxToolCall("noop", {}, { id }), { stopReason: "toolUse" });
+  const reminders = () => f.session.sessionManager.getBranch().flatMap((entry) =>
+    entry.type === "custom_message" && entry.customType === SELF_COMPACT_REMINDER ? [entry] : []);
+  const count = (context: TranscriptContext) => text(context).split(reminderText).length - 1;
+  const position = (context: TranscriptContext) => context.messages.findIndex((message) => JSON.stringify(message).includes(reminderText));
+
+  await f.run(`old ${PAD}`, [noopCall("n0"), fauxAssistantMessage("ok")]);
+  percent = 68.9;
+  await f.run(`below ${PAD}`, [noopCall("n1"), fauxAssistantMessage("ok")]);
+  percent = 75;
   f.session.setActiveToolsByName(["noop"]);
-  await f.run("disabled", [fauxAssistantMessage("ok")]);
-  const reminder = "Context usage has grown significantly. If the original user request is nearly complete, finish it without using self_compact. If your work requires everything in current context continue the work. If the context contains a lot of irrelevant information, call self_compact alone, or last in a `code` script alone in its batch, with your handoff note on how to continue.";
-  const reminded = f.workRequests.map((context) => text(context).includes(reminder));
-  assert.deepEqual(reminded, [false, false, false, true, true, false]);
-  const completionGuidance = /If the original user request is nearly complete, finish it without self_compact\./;
-  assert.match(text(f.workRequests[0]!), completionGuidance, "tool guidance applies before the reminder threshold");
-  for (const context of f.workRequests.slice(3, 5)) {
-    assert.ok(JSON.stringify(context.messages.at(-1)).includes(reminder), "reminder uses the exact generic wording");
-    assert.doesNotMatch(JSON.stringify(context.messages.at(-1)), /\d+%|\d+ tokens/, "reminder omits usage numbers");
+  await f.run(`disabled ${PAD}`, [noopCall("n2"), fauxAssistantMessage("ok")]);
+  f.session.setActiveToolsByName(["noop", "script", SELF_COMPACT_TOOL]);
+  assert.deepEqual(reminders(), []);
+  assert.match(text(f.workRequests[0]!), /If the original user request is nearly complete, finish it without self_compact./,
+    "tool guidance applies before the reminder threshold");
+
+  percent = 69;
+  const first = f.workRequests.length;
+  await f.run(`compact ${PAD}`, [compactCall("note one"), noopCall("n3"), fauxAssistantMessage("continued")]);
+  assert.deepEqual(f.reports(), ["note one"], "the handoff turn gets no reminder, so its result stays the leaf");
+  assert.equal(f.compactions().length, 1);
+  assert.deepEqual(f.workRequests.slice(first).map(count), [0, 0, 1], "saved after the first turn that ends at the threshold");
+  const reminded = f.workRequests.at(-1)!;
+  assert.equal(position(reminded), reminded.messages.length - 1);
+  assert.match(JSON.stringify(reminded.messages.at(-2)), /noop done/);
+  const [reminder] = reminders();
+  assert.equal(reminders().length, 1);
+  assert.equal(reminder?.content, reminderText);
+  assert.equal(reminder?.display, true, "the user sees the reminder");
+
+  await f.run(`later ${PAD}`, [noopCall("n4"), fauxAssistantMessage("ok")]);
+  assert.equal(reminders().length, 1, "not added again in the same cycle");
+  for (const context of f.workRequests.slice(-2)) {
+    assert.equal(count(context), 1);
+    assert.equal(position(context), position(reminded), "later requests repeat it in place");
   }
-  assert.doesNotMatch(JSON.stringify(f.session.sessionManager.getBranch()), /Context usage has grown significantly/, "reminder is not persisted");
+
+  await f.run(`next ${PAD}`, [compactCall("note two", "c2"), fauxAssistantMessage("continued")]);
+  assert.equal(f.compactions().length, 2);
+  assert.deepEqual(f.reports(), ["note one", "note two"]);
+  const branch = f.session.sessionManager.getBranch();
+  const latest = reminders().at(-1);
+  assert.equal(reminders().length, 2, "the next compaction cycle is reminded again");
+  assert.ok(latest && branch.indexOf(latest) > branch.indexOf(f.compactions()[1]!));
 });
 
 test("a session replacement during compaction retires the pending handoff and ignores its late summary", { timeout: 20_000 }, async (t) => {

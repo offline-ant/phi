@@ -24,6 +24,11 @@ export const SELF_COMPACT_MESSAGE = "self-compact";
 export const SELF_COMPACT_REMINDER = "self-compact-reminder";
 /** Context usage (percent of the model window) at which the model is reminded to self-compact. */
 export const REMINDER_PERCENT = 69;
+const REMINDER = "Automatic notice from the self_compact extension, not from the user; ignore it if it does not apply. " +
+  "Context usage has grown significantly. " +
+  "If the original user request is nearly complete, finish it without using self_compact. " +
+  "If your work requires everything in current context continue the work. " +
+  "If the context contains a lot of irrelevant information, call self_compact alone, or last in a `code` script alone in its batch, with your handoff note on how to continue.";
 const COMPLETION_GUIDELINE = "If the original user request is nearly complete, finish it without self_compact.";
 /** Word budget for each self-compaction summary; chained summaries otherwise grow until summarization stalls. */
 export const SUMMARY_WORD_LIMIT = 3_000;
@@ -41,6 +46,16 @@ interface PendingHandoff {
   sessionId: string;
   signal: AbortSignal | undefined;
   compacting: boolean;
+}
+
+function remindedSinceCompaction(ctx: ExtensionContext): boolean {
+  const branch = ctx.sessionManager.getBranch();
+  for (let index = branch.length - 1; index >= 0; index--) {
+    const entry = branch[index]!;
+    if (entry.type === "compaction") return false;
+    if (entry.type === "custom_message" && entry.customType === SELF_COMPACT_REMINDER) return true;
+  }
+  return false;
 }
 
 function toolCallsInLatestAssistant(ctx: ExtensionContext): string[] {
@@ -148,18 +163,15 @@ export default function selfCompact(pi: ExtensionAPI) {
     });
   });
 
-  pi.on("context", (event, ctx) => {
-    if (!pi.getActiveTools().includes(SELF_COMPACT_TOOL)) return undefined;
+  // The reminder is saved once per compaction cycle, so later requests repeat it at the same place. A reminder
+  // added again at the end of each request edits earlier input, and OpenAI then drops the reasoning after it.
+  // A pending handoff is skipped: its tool result must stay the leaf until compaction.
+  pi.on("turn_end", (event, ctx) => {
+    if (pending || event.outcome !== "completed" || !pi.getActiveTools().includes(SELF_COMPACT_TOOL)) return undefined;
     const usage = ctx.getContextUsage();
-    if (usage?.percent == null || usage.percent < REMINDER_PERCENT) return undefined;
-    const content = "Context usage has grown significantly. " +
-      "If the original user request is nearly complete, finish it without using self_compact. " +
-      "If your work requires everything in current context continue the work. " +
-      "If the context contains a lot of irrelevant information, call self_compact alone, or last in a `code` script alone in its batch, with your handoff note on how to continue.";
+    if (usage?.percent == null || usage.percent < REMINDER_PERCENT || remindedSinceCompaction(ctx)) return undefined;
     return {
-      messages: [...event.messages, {
-        role: "custom" as const, customType: SELF_COMPACT_REMINDER, content, display: false, timestamp: Date.now(),
-      }],
+      entries: [...event.entries, { type: "custom_message", customType: SELF_COMPACT_REMINDER, content: REMINDER, display: true }],
     };
   });
 

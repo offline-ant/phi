@@ -1,19 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  DELEGATE_REVIEW_SUFFIX, DELEGATE_PROGRESS_SNIPPET, ENRICH_SNIPPET,
-  SUPERVISE_SNIPPET, SNIPPETS,
+  DELEGATE_REVIEW_SUFFIX, DELEGATE_PROGRESS_SNIPPET, SUPERVISE_SNIPPET, SNIPPETS,
 } from "../../../extensions/ui/snippets.ts";
 
 test("review snippets request ranked models when configured and use the intended worker tools", () => {
-  for (const text of [DELEGATE_REVIEW_SUFFIX, DELEGATE_PROGRESS_SNIPPET, ENRICH_SNIPPET, SUPERVISE_SNIPPET]) {
+  for (const text of [DELEGATE_REVIEW_SUFFIX, DELEGATE_PROGRESS_SNIPPET, SUPERVISE_SNIPPET]) {
     assert.doesNotMatch(text, /context\s*[:=]|retrospective/i);
   }
   assert.match(DELEGATE_REVIEW_SUFFIX, /^Use do with fresh/);
-  for (const text of [DELEGATE_REVIEW_SUFFIX, DELEGATE_PROGRESS_SNIPPET, ENRICH_SNIPPET]) {
+  for (const text of [DELEGATE_REVIEW_SUFFIX, DELEGATE_PROGRESS_SNIPPET]) {
     assert.match(text, /request a different model with rank if configured/);
   }
-  assert.match(ENRICH_SNIPPET, /\bdo\b/);
   assert.match(DELEGATE_PROGRESS_SNIPPET, /^Use do/);
   assert.match(SUPERVISE_SNIPPET, /^Use do/);
   assert.match(SUPERVISE_SNIPPET, /do with fresh and a complete brief/);
