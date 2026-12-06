@@ -3,6 +3,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { TabClosed, type BrowserClient, type SharedTab } from "../broker/client.ts";
 import { capturePage } from "../capture.ts";
 import { publicBrowserError } from "../core/process.ts";
+import type { FetchNavigation } from "../core/types.ts";
+import { extractPdf } from "../pdf.ts";
 import { SnapshotStore, snapshotSummary, type SnapshotInfo, type SnapshotInput } from "../snapshots.ts";
 import { abortable, validateWebUrl } from "./async.ts";
 import { inspectionExpression, type PageInspection, type SearchResult } from "./extract.ts";
@@ -18,6 +20,7 @@ export interface BrowserWebResult {
   limitations: string[];
   snapshot?: SnapshotInfo;
   sourceCount?: number;
+  pageCount?: number;
 }
 
 export function formatSearchResults(results: SearchResult[], compact = false): string {
@@ -120,6 +123,7 @@ export class BrowserResearch {
       const key = `${kind}:${value}`;
       tab = await this.resume(key, signal, progress);
       let navigationError: unknown;
+      let navigation: FetchNavigation | undefined;
       if (!tab) {
         const address = kind === "fetch" ? value : this.searchUrl(value);
         progress?.(`Browser ${kind}: ${address}`);
@@ -129,13 +133,35 @@ export class BrowserResearch {
         if (!headless) await tab.focus();
         signal.throwIfAborted();
         this.pending.set(key, tab.id);
-        try { await tab.navigate(address, { signal, timeoutMs: 20_000 }); }
-        catch (error) { signal.throwIfAborted(); navigationError = error; }
+        if (kind === "fetch") {
+          navigation = await tab.navigateForFetch(address, { signal, timeoutMs: 20_000 });
+          if (navigation.kind === "page") navigationError = navigation.navigationError;
+        } else {
+          try { await tab.navigate(address, { signal, timeoutMs: 20_000 }); }
+          catch (error) { signal.throwIfAborted(); navigationError = error; }
+        }
       } else {
         progress?.(`Resuming research tab ${tab.name} without navigation.`);
         if (!headless) await tab.focus();
       }
       evidence.metadata.tab = tab.name;
+      if (navigation && navigation.kind !== "page") {
+        // The original response, not the generated viewer DOM, is the evidence.
+        captureAttempted = true;
+        this.pending.delete(key);
+        const url = validateWebUrl(navigation.url);
+        Object.assign(evidence.metadata, { url, contentType: "application/pdf", capturedAt: new Date().toISOString() });
+        if (navigation.kind === "pdf-error") throw new Error(navigation.error);
+        evidence.pdf = Buffer.from(navigation.data, "base64");
+        const extracted = await extractPdf(evidence.pdf, signal);
+        signal.throwIfAborted();
+        Object.assign(evidence.metadata, { title: extracted.title, pageCount: extracted.pageCount, status: "complete" });
+        evidence.md = extracted.markdown;
+        evidence.warnings = extracted.warnings;
+        const saved = await this.snapshots.save(evidence);
+        signal.throwIfAborted();
+        return { url, title: extracted.title, pageCount: extracted.pageCount, tab: tab.name, output: extracted.markdown, limitations: saved.warnings, snapshot: saved };
+      }
       let activeTab = tab;
       let deadline = Date.now() + 12_000;
       let earliest = Date.now() + 800;
@@ -174,7 +200,10 @@ export class BrowserResearch {
           await waitForUser(snapshot.attention, snapshot.url);
           continue;
         }
-        if (snapshot.unsupported) throw new Error(`${snapshot.unsupported} Research tab ${tab.name}: ${snapshot.url}`);
+        if (snapshot.unsupported) {
+          this.pending.delete(key);
+          throw new Error(`${snapshot.unsupported} Research tab ${tab.name}: ${snapshot.url}`);
+        }
         const signature = kind === "search" ? JSON.stringify(snapshot.results) : snapshot.markdown;
         if (signature !== previous) { previous = signature; stableSince = Date.now(); }
         const complete = snapshot.ready && (kind === "search" ? snapshot.results.length > 0 || snapshot.noResults : snapshot.markdown.length > 0);
@@ -185,7 +214,10 @@ export class BrowserResearch {
             await waitForUser(final.attention, final.url);
             continue;
           }
-          if (final.unsupported) throw new Error(`${final.unsupported} Research tab ${tab.name}: ${final.url}`);
+          if (final.unsupported) {
+            this.pending.delete(key);
+            throw new Error(`${final.unsupported} Research tab ${tab.name}: ${final.url}`);
+          }
           if (!final.ready || !(kind === "search" ? final.results.length > 0 || final.noResults : final.markdown.length > 0)) {
             captureAttempted = false;
             previous = "";

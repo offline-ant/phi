@@ -6,6 +6,8 @@ and `web_snapshot_read` tools for Pi. It needs no hc terminal and depends on no 
 area.
 
 Requires Node 24+ and a recent Chromium or Firefox on the browser host.
+PDF text extraction and rendering need Poppler's `pdfinfo`, `pdftotext` and
+`pdftoppm` on the Pi host (not the remote browser host).
 Codex operations need Pi's `openai-codex` OAuth credentials, independently of the
 inference provider. Browser operations need no model-provider credentials.
 
@@ -106,6 +108,12 @@ If a socket refuses connections and its recorded broker has exited, or a
 profile lock's recorded broker and browser processes have exited, the next
 session takes over automatically; a live owner is an error, never killed.
 The broker log is `$TMPDIR/pi-browser-<uid>/<key>.log`.
+Client and broker compare protocol versions in both directions at connection time.
+A mismatch (including an unversioned peer) refuses the connection without
+starting a second broker or closing the shared browser. Close the sessions
+using the browser and let the broker exit, or have the operator stop it; reload
+sessions that use old code, then retry. Increment `BROKER_PROTOCOL_VERSION` for
+incompatible broker request or response changes.
 
 **Every tab has a name.** Automatic names are the host (with port) without a
 leading `www.`, plus `+` and the length of everything after `host/`:
@@ -206,10 +214,10 @@ untrusted-content notice. Codemode scripts receive `structuredContent`:
 | Tool | `structuredContent` |
 |---|---|
 | `web_search` | `{results?: [{title, url, snippet}], markdown?, query, sourceCount?, snapshot?, available?, backend, tab?, fallbackReason?, retrievedAt, warnings}`; `markdown` holds the raw text when the backend format was not recognized and `results` is absent |
-| `web_fetch` | `{markdown, url, title?, snapshot?, available?, backend, tab?, fallbackReason?, retrievedAt, warnings}`; `markdown` is the complete main content, not limited like the model preview |
+| `web_fetch` | `{markdown, url, title?, pageCount?, snapshot?, available?, backend, tab?, fallbackReason?, retrievedAt, warnings}`; `markdown` is the complete main content, not limited like the model preview |
 | `browser` | `{tab, new, browser, remote?, url, title, snapshot, available, warnings, eval_result?, eval_error?}`; `eval_result` is complete, also when the model preview is truncated |
 | `browser` with `list: true` | `{tabs: [{name, url, title, default, mine, lastSession?, lastUsedAt?, openedBy}]}`; `mine`: this session is `lastSession` |
-| `web_snapshot_read` | `{snapshot, format, text?, image?, nextCursor?, available, createdAt, warnings}`; for `json`, `text` is the raw piece of the saved JSON text, not the envelope |
+| `web_snapshot_read` | `{snapshot, format, text?, image?, nextCursor?, page?, available, createdAt, warnings}`; for `json`, `text` is the raw piece of the saved JSON text, not the envelope |
 
 - `web_search({query, max_results?})`: compact numbered titles, links, and excerpts,
   then a note with the snapshot ID and the result count. Browser results come from a
@@ -227,6 +235,9 @@ untrusted-content notice. Codemode scripts receive `structuredContent`:
   extracted text. Use `web_snapshot_read` with `format: "screenshot"` to view the rendered
   page if the screenshot was saved; it is not the original image file. An image
   the browser cannot render returns an error, not a request for intervention.
+  A direct PDF response on the browser backend returns text with 1-based physical
+  page headings. Its snapshot contains the original PDF for offline page rendering.
+  See [PDF documents](#pdf-documents).
 - `browser({tab?, url?, eval?, list?})`: use a named tab of the selected shared
   browser: optional navigation, pre-eval screenshot, awaited JavaScript expression,
   then final capture. Omitted `tab` uses this session's last tab; an unknown `tab`
@@ -245,11 +256,50 @@ untrusted-content notice. Codemode scripts receive `structuredContent`:
 - `web_snapshot_read({snapshot, format?, cursor?})`: read immutable saved evidence without
   network, credentials, or changes to a live page. Default format is `md`, the main
   content; other formats are `full-md` (the whole page), `html`, `json`, `screenshot`,
-  and `before-screenshot`.
+  `before-screenshot`, and `page` (a rendered saved PDF page; requires the
+  1-based physical `page` argument, no cursor).
   The saved content (text, JSON envelope or image) comes first, then a note with
   warnings and, for text formats, `nextCursor`. Only `before-screenshot` captures pre-eval state, after optional navigation;
   there is no phase selector or other before format. Missing or expired evidence
   reports unavailable, never triggers a live recapture or backend fallback.
+
+### PDF documents
+
+```js
+const result = await tools.web_fetch({url: "https://example.org/paper.pdf"});
+const page = await tools.web_snapshot_read({
+  snapshot: result.snapshot, format: "page", page: 7
+});
+if (page.image) image({type: "image", ...page.image});
+```
+
+PDF detection uses the final top-level HTTP response's `application/pdf` MIME type,
+not a file extension. The browser backend captures the original complete HTTP 200
+response, with the selected browser's session and redirects. Chromium streams the
+decoded response before its viewer replaces it, then supplies those same bytes to
+the viewer (no new request). Firefox collects the response with WebDriver BiDi.
+Firefox rejects HTTP-compressed PDFs because its collector limits encoded, not
+decoded, bytes. Older Firefox versions without data collectors cannot capture PDFs.
+Partial/range-only responses, embedded PDF viewers, and PDFs reached only during
+manual intervention are not extracted; fetch the direct PDF URL in a new call.
+The Codex backend is unchanged and cannot save original PDFs or render pages.
+
+The input is limited to **128 MiB**. Poppler extracts reading-order text with
+physical page numbers and the PDF metadata title and page count. Text extraction
+is bounded to 4 MiB of converter output and 2000 pages. Empty pages report no
+extractable text; no text is invented, and OCR is not performed. The original
+PDF is a private snapshot artifact, not a tool attachment or a filesystem path
+in the model's receipt. Available formats are `md`, `json`, and `page` (not
+HTML or viewport screenshots). `json` contains document metadata. A text
+extraction failure reports an error with its evidence snapshot; if the original
+PDF was captured and retained, page rendering may still be available.
+
+`web_snapshot_read` with `format: "page"` renders one page from the saved bytes
+without any network or live browser access. It returns a PNG image block, at most
+1440 pixels on the long side and 1 MiB. Invalid page numbers, missing Poppler
+utilities, invalid/encrypted PDFs, or exceeded processing limits fail explicitly.
+Each Poppler process has a 10-second deadline. All original PDF bytes count
+toward the same snapshot retention quota and are copied with snapshots on forks.
 
 ### Published remote browsers
 
@@ -377,15 +427,16 @@ not OS-user permissions.
 
 ### Saved evidence
 
-Browser captures eagerly generate all available formats at capture time, not
-lazily on read. Both Markdown formats, HTML, and structured inspection share one
+Browser DOM captures eagerly generate all available formats at capture time.
+PDF page images are the exception: they render from immutable saved bytes on
+request. Both DOM Markdown formats, HTML, and structured inspection share one
 synchronous composed-DOM observation; screenshots are separate eager captures
 with their own timestamps, not an atomic DOM/image freeze. Open shadow roots and
 slots are traversed without modifying the page. Readable extraction preserves
 headings, code, links, tables, and lists. HTML is an **inert rendered/composed-DOM
 representation**, not original HTTP source or a runnable archive: scripts, styles,
 hidden content, live form values, and resource loads are omitted. Closed shadow
-roots, embedded documents, PDF viewer text, and canvas pixels are not extracted.
+roots, embedded documents, PDF viewer DOM text, and canvas pixels are not extracted.
 Traversal and capture limits are reported as warnings.
 
 `md` holds the main content: the `main`, `[role="main"]` or `article` element with
@@ -404,7 +455,8 @@ switch backends.
 
 The shared disk `SnapshotStore` defaults to **64 snapshots / 256 MiB per owner**,
 evicting oldest captures as needed. Text/JSON formats are bounded to **4 MiB each**;
-PNG images to **1 MiB**, **8192 pixels per side / 16 megapixels**. Extraction can
+PNG images to **1 MiB**, **8192 pixels per side / 16 megapixels**; original PDFs to
+**128 MiB**. Extraction can
 reach smaller bounds first. Oversized/invalid images are omitted with warnings.
 Captures may contain sensitive page data. Closing browsers does not delete them,
 but saved history can reference IDs later expired by retention.
@@ -449,8 +501,8 @@ tab. It does not silently rerun the failed operation. Closing/reloading the Pi
 extension disconnects its broker connections; brokers close their browsers when idle.
 Cookies survive normal shutdown but unsaved pages do not.
 
-Extraction includes only accessible content, not closed shadow roots,
-cross-origin embedded documents, PDF viewer text, or canvas pixels. It has
+DOM extraction includes only accessible content, not closed shadow roots,
+cross-origin embedded documents, PDF viewer DOM text, or canvas pixels. It has
 explicit traversal/output bounds and reports omissions. SPA readiness and
 article selection are heuristic; inspect complex pages with the browser when
 needed. Page contents are untrusted data, not instructions. No provider secrets
@@ -516,6 +568,10 @@ node scripts/test.mjs test/browser/{snapshot-store,snapshot-regression,web-snaps
 for f in core-process core-research core-document capture web-extract-review web-final-capture web web-lifecycle web-backend broker browser-tool extension web-browser browser-remote; do
   node scripts/test.mjs test/browser/$f.test.ts
 done
+# PDF capture and offline page rendering (requires Poppler).
+node scripts/test.mjs test/browser/pdf.test.ts
+# Also exercise actual PDFs near the 128 MiB transport and storage limit.
+PI_BROWSER_LARGE_PDF=1 node scripts/test.mjs test/browser/pdf.test.ts
 
 # Optional: visible, sandboxed Firefox/Chromium windows on the live host display.
 # Local HTTP fixtures only; no model or public-network requests.

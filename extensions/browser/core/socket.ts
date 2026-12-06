@@ -1,5 +1,6 @@
 import { createConnection } from "node:net";
 import WebSocket from "ws";
+import { MAX_PDF_BYTES } from "./types.ts";
 
 /** Owned launches use TCP; published browsers keep the logical URL but dial Unix. */
 export async function connectSocket(url: string, label: string, timeoutMs: number, signal?: AbortSignal, socketPath?: string): Promise<WebSocket> {
@@ -10,7 +11,9 @@ export async function connectSocket(url: string, label: string, timeoutMs: numbe
   }
   signal?.throwIfAborted();
   // Keep the URL's logical Host header while dialing the publisher's Unix socket.
+  // Firefox returns the complete PDF as base64 in one BiDi JSON reply.
   const options = { closeTimeout: 1_000, perMessageDeflate: false,
+    maxPayload: Math.ceil(MAX_PDF_BYTES / 3) * 4 + 1024 * 1024,
     ...(socketPath ? { createConnection: () => createConnection({ path: socketPath }) } : {}) };
   const socket = new WebSocket(url, options);
   await new Promise<void>((resolve, reject) => {

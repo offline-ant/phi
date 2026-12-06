@@ -26,9 +26,9 @@ test("web_snapshot_read validates exact formats and reads saved evidence without
   assert.equal(tool.name, "web_snapshot_read");
   const formatSchema = JSON.parse(JSON.stringify(tool.parameters)).properties.format;
   assert.equal(formatSchema.type, "string");
-  assert.deepEqual(formatSchema.enum, ["md", "full-md", "html", "json", "screenshot", "before-screenshot"]);
+  assert.deepEqual(formatSchema.enum, ["md", "full-md", "html", "json", "screenshot", "before-screenshot", "page"]);
   assert.equal(formatSchema.anyOf, undefined);
-  for (const format of ["md", "full-md", "html", "json", "screenshot", "before-screenshot"]) assert.ok(Check(tool.parameters, { snapshot: info.id, format }));
+  for (const format of ["md", "full-md", "html", "json", "screenshot", "before-screenshot", "page"]) assert.ok(Check(tool.parameters, { snapshot: info.id, format }));
   for (const params of [{ snapshot: "/etc/passwd" }, { snapshot: info.id, format: "before-html" }, { snapshot: info.id, phase: "before" }, { snapshot: info.id, url: "https://example.test" }]) assert.ok(!Check(tool.parameters, params));
   const args = validateToolArguments(tool, { type: "toolCall", id: "read", name: tool.name, arguments: { snapshot: info.id, format: null, cursor: null } });
   assert.deepEqual(args, { snapshot: info.id });

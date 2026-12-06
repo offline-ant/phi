@@ -8,6 +8,9 @@ export function object(value: unknown): CdpObject {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as CdpObject : {};
 }
 
+// Chromium closes its debugging socket on very large single frames.
+const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+
 interface Pending {
   resolve: (value: CdpObject) => void;
   reject: (error: Error) => void;
@@ -126,7 +129,15 @@ export class Cdp {
       }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer, sessionId });
       try {
-        this.socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+        const message = JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) });
+        if (Buffer.byteLength(message) <= MAX_FRAME_BYTES) this.socket.send(message);
+        else {
+          const bytes = Buffer.from(message);
+          for (let offset = 0; offset < bytes.length; offset += MAX_FRAME_BYTES) {
+            const end = Math.min(offset + MAX_FRAME_BYTES, bytes.length);
+            this.socket.send(bytes.subarray(offset, end), { binary: false, fin: end === bytes.length });
+          }
+        }
       } catch (error) {
         this.pending.delete(id);
         clearTimeout(timer);

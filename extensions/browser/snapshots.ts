@@ -3,9 +3,11 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, readdir, realpath, rename, rm, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { MAX_PDF_BYTES } from "./core/types.ts";
+import { renderPdfPage } from "./pdf.ts";
 
 /** md is the selected main content, full-md the whole page. */
-export type SnapshotFormat = "md" | "full-md" | "html" | "json" | "screenshot" | "before-screenshot";
+export type SnapshotFormat = "md" | "full-md" | "html" | "json" | "screenshot" | "before-screenshot" | "page";
 /** Page evidence only. Producers must exclude host credentials and host-generated artifact paths. */
 export interface SnapshotInput {
   kind: "search" | "fetch" | "browser";
@@ -15,6 +17,8 @@ export interface SnapshotInput {
   html?: string;
   screenshot?: string;
   beforeScreenshot?: string;
+  /** Original PDF bytes, used only to render individual saved pages. */
+  pdf?: Buffer;
   json?: Record<string, unknown>;
   warnings?: string[];
 }
@@ -37,13 +41,14 @@ export interface SnapshotRead {
   text?: string;
   image?: { data: string; mimeType: "image/png" };
   nextCursor?: string;
+  page?: number;
 }
 
-const FORMATS: SnapshotFormat[] = ["md", "full-md", "html", "json", "screenshot", "before-screenshot"];
+const FORMATS: SnapshotFormat[] = ["md", "full-md", "html", "json", "screenshot", "before-screenshot", "page"];
 /** Each format's artifact file in a snapshot directory, beside manifest.json. */
 export const SNAPSHOT_FILES: Record<SnapshotFormat, string> = {
   md: "content.md", "full-md": "content-full.md", html: "content.html", json: "content.json",
-  screenshot: "screenshot.png", "before-screenshot": "before-screenshot.png",
+  screenshot: "screenshot.png", "before-screenshot": "before-screenshot.png", page: "document.pdf",
 };
 const ID = /^snap_[a-f0-9]{32}$/;
 const MiB = 1024 * 1024;
@@ -230,8 +235,15 @@ export class SnapshotStore {
     const warnings: string[] = [];
     const captureWarnings = warningList(input.warnings);
     const artifacts = new Map<SnapshotFormat, Buffer>();
-    const budget = Math.min(this.maxBytes - Math.min(MANIFEST_BYTES, Math.ceil(this.maxBytes / 4)), 24 * MiB);
-    const formatLimit = Math.min(CAPTURE_BYTES, Math.floor(budget / FORMATS.length));
+    let budget = this.maxBytes - Math.min(MANIFEST_BYTES, Math.ceil(this.maxBytes / 4));
+    if (input.pdf !== undefined) {
+      if (input.pdf.length > MAX_PDF_BYTES || input.pdf.length > budget - 8192) warnings.push("Original PDF omitted: exceeds the PDF capture limit or the snapshot byte quota.");
+      else {
+        artifacts.set("page", Buffer.from(input.pdf));
+        budget -= input.pdf.length;
+      }
+    }
+    const formatLimit = Math.min(CAPTURE_BYTES, Math.floor(budget / (FORMATS.length - 1)));
     for (const [format, value] of [["md", input.md], ["full-md", input.fullMd], ["html", input.html]] as const) {
       if (value === undefined) continue;
       const saved = prefix(value, formatLimit);
@@ -303,7 +315,7 @@ export class SnapshotStore {
       if (parsed.id !== id || !["search", "fetch", "browser"].includes(parsed.kind) || typeof parsed.createdAt !== "string" || !Number.isFinite(Date.parse(parsed.createdAt)) || !/^[a-f0-9]{64}$/.test(parsed.cursorKey) ||
         !Array.isArray(parsed.available) || !parsed.available.includes("json") || new Set(parsed.available).size !== parsed.available.length || parsed.available.some(format => !FORMATS.includes(format)) ||
         !Array.isArray(parsed.warnings) || parsed.warnings.length > 32 || parsed.warnings.some(warning => typeof warning !== "string" || Buffer.byteLength(warning) > 1024) ||
-        !parsed.sizes || Object.keys(parsed.sizes).length !== parsed.available.length || parsed.available.some(format => !Number.isSafeInteger(parsed.sizes[format]) || parsed.sizes[format]! < 0 || parsed.sizes[format]! > CAPTURE_BYTES + MANIFEST_BYTES)) {
+        !parsed.sizes || Object.keys(parsed.sizes).length !== parsed.available.length || parsed.available.some(format => !Number.isSafeInteger(parsed.sizes[format]) || parsed.sizes[format]! < 0 || parsed.sizes[format]! > (format === "page" ? MAX_PDF_BYTES : CAPTURE_BYTES + MANIFEST_BYTES))) {
         throw new SnapshotError("corrupt", `Snapshot ${id} has an invalid manifest.`);
       }
       return parsed;
@@ -324,9 +336,16 @@ export class SnapshotStore {
     return this.run(async () => this.describe(await this.manifest(id)));
   }
 
-  read(id: string, format: SnapshotFormat = "md", cursor?: string): Promise<SnapshotRead> {
+  read(id: string, format: SnapshotFormat = "md", cursor?: string, options: { page?: number; signal?: AbortSignal } = {}): Promise<SnapshotRead> {
     validateId(id);
-    if (!FORMATS.includes(format)) throw new SnapshotError("unavailable", "Unknown snapshot format. Choose md, full-md, html, json, screenshot, or before-screenshot.");
+    if (!FORMATS.includes(format)) throw new SnapshotError("unavailable", "Unknown snapshot format. Choose md, full-md, html, json, screenshot, before-screenshot, or page.");
+    if (format === "page") {
+      if (cursor !== undefined) throw new SnapshotError("invalid-cursor", "Invalid cursor: PDF page images do not use cursors.");
+      const page = options.page;
+      if (page === undefined || !Number.isSafeInteger(page) || page < 1 || page > 2_147_483_647) throw new SnapshotError("unavailable", "Specify a positive integer page number for a PDF page.");
+      return this.readPage(id, page, options.signal);
+    }
+    if (options.page !== undefined) throw new SnapshotError("unavailable", "The page argument requires format: page.");
     return this.run(async () => {
       const manifest = await this.manifest(id);
       if (!manifest.available.includes(format)) throw new SnapshotError("unavailable", `Snapshot ${id}: ${format} unavailable. Available: ${manifest.available.join(", ")}. ${manifest.warnings.join(" ")}`);
@@ -365,6 +384,23 @@ export class SnapshotStore {
       result.text = format === "json" ? JSON.stringify({ snapshot: id, format, encoding: "json-text", offset, chunk, ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}) }) : chunk;
       return result;
     });
+  }
+
+  private async readPage(id: string, page: number, signal?: AbortSignal): Promise<SnapshotRead> {
+    signal?.throwIfAborted();
+    const { manifest, data } = await this.run(async () => {
+      const manifest = await this.manifest(id);
+      if (!manifest.available.includes("page")) throw new SnapshotError("unavailable", `Snapshot ${id}: page unavailable. Available: ${manifest.available.join(", ")}.`);
+      const data = await privateRead(path.join(this.directory, id, SNAPSHOT_FILES.page), MAX_PDF_BYTES);
+      if (data.length !== manifest.sizes.page) throw new SnapshotError("corrupt", `Snapshot ${id}: saved PDF size changed.`);
+      return { manifest, data };
+    });
+    // Render a private copy outside the store lock; eviction cannot change these bytes.
+    const png = await renderPdfPage(data, page, signal);
+    signal?.throwIfAborted();
+    if (png.length < 33 || !png.subarray(0, 8).equals(PNG_SIGNATURE)) throw new SnapshotError("unavailable", `PDF page ${page} could not be rendered; check the page number.`);
+    return { snapshot: id, kind: manifest.kind, createdAt: manifest.createdAt, format: "page", page,
+      available: manifest.available, warnings: manifest.warnings, image: { data: png.toString("base64"), mimeType: "image/png" } };
   }
 }
 

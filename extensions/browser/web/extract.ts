@@ -244,7 +244,7 @@ function observePage(kind: "search" | "fetch", engine: "duckduckgo" | "bing" | "
   }
   if (result.attention) return finish();
   if (document.contentType === "application/pdf" || elements.some(node => matches(node, 'embed[type="application/pdf"]'))) {
-    result.unsupported = "PDF viewer content is not extracted as HTML. Inspect the document in the browser or use a dedicated PDF reader.";
+    result.unsupported = "PDF viewer content is not extracted as HTML. No original PDF was captured; fetch the direct PDF URL in a new web_fetch call.";
     return finish();
   }
   if (kind === "search") {

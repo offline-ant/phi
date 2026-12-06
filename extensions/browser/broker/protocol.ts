@@ -36,13 +36,23 @@ export interface OpenResult {
   warnings: string[];
 }
 
+/** Increment for incompatible broker request or response changes. */
+export const BROKER_PROTOCOL_VERSION = 2;
+
+/** Keep this diagnostic usable on either side of the handshake. */
+export function protocolMismatch(expected: number, received: unknown): string {
+  const version = typeof received === "number" ? String(received) : "unversioned or unknown";
+  return `Browser broker protocol mismatch (expected ${expected}, peer ${version}). Close sessions using the browser and let its broker exit, or have the operator stop the broker; reload sessions running old code, then retry.`;
+}
+
 export type Request =
-  | { id: number; method: "hello"; params: { session: string; headless: boolean; x11Display: string | null } }
+  | { id: number; method: "hello"; params: { version: number; session: string; headless: boolean; x11Display: string | null } }
   /** `transient` with `create`: a tab for one call, ended by `close`; no recent slot, never the default. */
   | { id: number; method: "open"; params: { tab?: string; id?: string; url?: string; create?: boolean; transient?: boolean } }
   | { id: number; method: "release"; params: { lease: number } }
   | { id: number; method: "list"; params: Record<string, never> }
   | { id: number; method: "navigate"; params: { lease: number; url: string; timeoutMs?: number } }
+  | { id: number; method: "navigateForFetch"; params: { lease: number; url: string; timeoutMs?: number } }
   | { id: number; method: "evaluate"; params: { lease: number; expression: string; timeoutMs?: number } }
   | { id: number; method: "screenshot"; params: { lease: number } }
   | { id: number; method: "focus"; params: { lease: number } }

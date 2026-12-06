@@ -85,6 +85,7 @@ export function fixtureClient(open: (params: { transient?: boolean }) => Researc
   const hold = (tab: ResearchTab, id: string) => ({
     id, name: tab.name, get closed() { return tab.closed; },
     navigate: (url: string, options?: OperationOptions) => tab.navigate(url, options),
+    navigateForFetch: async (url: string, options?: OperationOptions) => { await tab.navigate(url, options); return { kind: "page" }; },
     evaluate: (expression: string, options?: OperationOptions) => tab.evaluate(expression, options),
     screenshot: () => tab.screenshot(), focus: () => tab.focus(), release: async () => {},
     close: async () => tab.close ? tab.close() : true,

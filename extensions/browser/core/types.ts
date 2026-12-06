@@ -50,6 +50,14 @@ export interface BrowserSession {
   kill(): void;
 }
 
+export const MAX_PDF_BYTES = 128 * 1024 * 1024;
+
+/** Result of one research navigation, with bounded original PDF bytes when available. */
+export type FetchNavigation =
+  | { kind: "page"; navigationError?: string }
+  | { kind: "pdf"; url: string; data: string }
+  | { kind: "pdf-error"; url: string; error: string };
+
 export interface BrowserTab {
   readonly id: string;
   /** True after manual/explicit closure, destructive interruption, or session loss. */
@@ -57,6 +65,7 @@ export interface BrowserTab {
   /** Resolves once the tab closes: manual or explicit closure, destructive interruption, or session closure. */
   readonly whenClosed: Promise<void>;
   navigate(url: string, options?: OperationOptions): Promise<void>;
+  navigateForFetch(url: string, options?: OperationOptions): Promise<FetchNavigation>;
   /** Evaluate one expression; returned Promises are awaited in both engines. Page exceptions reject with `ScriptError`. */
   evaluate(expression: string, options?: OperationOptions): Promise<unknown>;
   /** Chromium: the current document's identity and URL, read from the browser protocol rather than page JavaScript. */

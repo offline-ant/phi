@@ -2,7 +2,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { object as cdpObject, type CdpSession } from "./cdp.ts";
 import { Bidi, object as bidiObject, remoteValue } from "./bidi.ts";
 import type { BrowserConnection } from "./session.ts";
-import type { BrowserTab, OperationOptions } from "./types.ts";
+import type { BrowserTab, FetchNavigation, OperationOptions } from "./types.ts";
+import { captureChromiumPdf, captureFirefoxPdf } from "./pdf-response.ts";
 
 const DEFAULT_TIMEOUT = 15_000;
 
@@ -156,8 +157,33 @@ export class ProtocolTab implements BrowserTab {
   navigate(input: string, options: OperationOptions = {}): Promise<void> {
     let url: string;
     try { url = navigationUrl(input); } catch (error) { return Promise.reject(error); }
-    return this.operation(effective => interruptible(async () => {
-      const milliseconds = timeout(effective);
+    return this.operation(async effective => { await this.runNavigation(url, effective); }, options);
+  }
+
+  navigateForFetch(input: string, options: OperationOptions = {}): Promise<FetchNavigation> {
+    let url: string;
+    try { url = navigationUrl(input); } catch (error) { return Promise.reject(error); }
+    return this.operation(async effective => {
+      let navigationError: string | undefined;
+      const navigate = async (pdfReady: (navigation: string) => boolean | undefined) => {
+        try { return await this.runNavigation(url, effective, pdfReady); }
+        catch (error) {
+          effective.signal?.throwIfAborted();
+          navigationError = error instanceof Error ? error.message : String(error);
+          return undefined;
+        }
+      };
+      const result = this.cdp
+        ? await captureChromiumPdf(this.cdp, this.frameId!, navigate, () => this.close(), effective)
+        : await captureFirefoxPdf(this.bidi!, this.id, navigate, () => this.close());
+      effective.signal?.throwIfAborted();
+      return result.kind === "page" && navigationError ? { ...result, navigationError } : result;
+    }, options);
+  }
+
+  private runNavigation(url: string, options: OperationOptions, pdfReady?: (navigation: string) => boolean | undefined): Promise<string | undefined> {
+    return interruptible(async () => {
+      const milliseconds = timeout(options);
       const deadline = Date.now() + milliseconds;
       let navigation: unknown;
       if (this.cdp) {
@@ -171,13 +197,14 @@ export class ProtocolTab implements BrowserTab {
       // CDP omits the loader for same-document navigation; BiDi supplies a
       // navigation ID and signals readiness with fragmentNavigated instead.
       if (typeof navigation !== "string") return;
-      while (!this.readyNavigations.has(navigation)) {
+      while (!(pdfReady?.(navigation) ?? this.readyNavigations.has(navigation))) {
         this.assertOpen();
         options.signal?.throwIfAborted();
         if (Date.now() >= deadline) throw new Error(`Browser navigation timed out after ${milliseconds}ms`);
         await delay(20);
       }
-    }, effective), options);
+      return navigation;
+    }, options);
   }
 
   evaluate(expression: string, options: OperationOptions = {}): Promise<unknown> {

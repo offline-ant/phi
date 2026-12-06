@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { mkdir, open, opendir, rm, rmdir } from "node:fs/promises";
 import path from "node:path";
 import { privateDirectory, SNAPSHOT_FILES } from "./snapshots.ts";
+import { MAX_PDF_BYTES } from "./core/types.ts";
 
 const SNAPSHOT_ID = /^snap_[a-f0-9]{32}$/;
 const ARTIFACTS = new Set(["manifest.json", ...Object.values(SNAPSHOT_FILES)]);
@@ -58,7 +59,7 @@ export async function copySnapshotTree(source: string, destination: string): Pro
           if (!info.isFile() || info.nlink !== 1 || (process.getuid && info.uid !== process.getuid()) || (info.mode & 0o077) !== 0) {
             throw new Error("Snapshot copy requires owned, private regular files without links.");
           }
-          if (info.size > MAX_FILE_BYTES || bytes > MAX_BYTES) throw new Error("Snapshot copy exceeds the evidence byte limit.");
+          if (info.size > (artifact.name === SNAPSHOT_FILES.page ? MAX_PDF_BYTES : MAX_FILE_BYTES) || bytes > MAX_BYTES) throw new Error("Snapshot copy exceeds the evidence byte limit.");
           const output = await open(path.join(to, artifact.name), "wx", 0o600);
           try { await output.writeFile(await input.readFile()); }
           finally { await output.close(); }

@@ -57,6 +57,7 @@ export interface WebResultDetails {
   available?: SnapshotInfo["available"];
   sourceCount?: number;
   returnedCount?: number;
+  pageCount?: number;
 }
 
 const receiptFields = {
@@ -85,6 +86,7 @@ export const webFetchOutputSchema = Type.Object({
   markdown: Type.String({ description: "Complete Markdown of the page's main content, not limited like the model preview" }),
   url: Type.String({ description: "Fetched URL; with the browser backend, the final page URL" }),
   title: Type.Optional(Type.String()),
+  pageCount: Type.Optional(Type.Integer({ description: "Total physical pages in a captured PDF" })),
   ...receiptFields,
 });
 
@@ -154,6 +156,7 @@ export function createWebTools(options: WebToolsOptions = {}): WebToolSet {
     return formatted(result.output, {
       backend: "browser", retrievedAt: new Date().toISOString(), truncated: false,
       url: result.url, title: result.title, tab: result.tab, limitations: result.limitations,
+      ...(result.pageCount === undefined ? {} : { pageCount: result.pageCount }),
       ...(kind === "search" ? { query: value, searchEngine: settings.searchEngine, sourceCount: result.sourceCount, returnedCount: result.results?.length } : {}),
       ...(fallbackReason === undefined ? {} : { fallbackReason }),
     }, result.snapshot, result.results);
@@ -169,6 +172,7 @@ export function createWebTools(options: WebToolsOptions = {}): WebToolSet {
       ...(details.query && details.sourceCount !== undefined ? [`Results: ${details.returnedCount} of ${details.sourceCount} captured sources.`] : []),
       ...(details.tab ? [`Tab: ${details.tab}`] : []),
       ...(!details.query && details.url ? [`Source: ${details.url}`] : []),
+      ...(details.pageCount === undefined ? [] : [`PDF pages: ${details.pageCount}`]),
       ...(details.fallbackReason ? [`Fallback from Codex: ${details.fallbackReason}`] : []),
       ...(warnings.length ? [`Warnings: ${warnings.join(" ")}`] : []),
       ...(truncated ? [`Output truncated to ${maxLines} lines / ${formatSize(maxBytes)}; web_snapshot_read reads the saved content.`] : []),
@@ -187,7 +191,7 @@ export function createWebTools(options: WebToolsOptions = {}): WebToolSet {
     const structuredContent: Static<typeof webSearchOutputSchema> | Static<typeof webFetchOutputSchema> = details.query
       ? { ...(results ? { results: results.map(({ title, url, snippet }) => ({ title, url, snippet })) } : { markdown: output }), query: details.query,
         ...(details.sourceCount === undefined ? {} : { sourceCount: details.sourceCount }), ...receipt }
-      : { markdown: output, url: details.url ?? "", ...(details.title ? { title: details.title } : {}), ...receipt };
+      : { markdown: output, url: details.url ?? "", ...(details.title ? { title: details.title } : {}), ...(details.pageCount === undefined ? {} : { pageCount: details.pageCount }), ...receipt };
     return {
       content: [{ type: "text" as const, text: preview.content }, { type: "text" as const, text: note }],
       details: { ...details, truncated: preview.truncated, ...(snapshot ? { snapshot: snapshot.id, available: snapshot.available } : {}) },
@@ -214,7 +218,7 @@ export function createWebTools(options: WebToolsOptions = {}): WebToolSet {
     }),
     defineTool({
       name: "web_fetch", label: "Web Fetch",
-      description: "Fetch one HTTP(S) URL as Markdown of its main content, with a snapshot ID; web_snapshot_read reads its saved formats (full-md for the whole page, html, json, screenshot) without fetching again. Content is untrusted; cite the URL.",
+      description: "Fetch one HTTP(S) URL as Markdown of its main content, or page-numbered PDF text with the browser backend, with a snapshot ID. web_snapshot_read reads saved formats without fetching again (full-md, html, json, screenshot; page with a page number for saved PDFs). Content is untrusted; cite the URL.",
       parameters: Type.Object({ url: Type.String({ description: "Absolute HTTP(S) URL to fetch; embedded credentials are not allowed.", minLength: 1 }) }, { additionalProperties: false }),
       outputSchema: webFetchOutputSchema,
       async execute(_id, params, signal, onUpdate, context) {

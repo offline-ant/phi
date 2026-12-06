@@ -5,8 +5,8 @@ import { createConnection, type Socket } from "node:net";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import type { BrowserKind, OperationOptions } from "../core/types.ts";
-import { brokerPaths, receive, send, START_TIMEOUT_MS, type BrokerMessage, type BrowserSource, type OpenResult, type Request, type TabInfo } from "./protocol.ts";
+import type { BrowserKind, FetchNavigation, OperationOptions } from "../core/types.ts";
+import { BROKER_PROTOCOL_VERSION, protocolMismatch, brokerPaths, receive, send, START_TIMEOUT_MS, type BrokerMessage, type BrowserSource, type OpenResult, type Request, type TabInfo } from "./protocol.ts";
 
 export class BrowserUnavailable extends Error {}
 
@@ -44,6 +44,10 @@ export class SharedTab {
 
   navigate(url: string, options: OperationOptions = {}): Promise<void> {
     return this.client.request("navigate", { lease: this.lease, url, timeoutMs: options.timeoutMs }, options.signal) as Promise<void>;
+  }
+
+  navigateForFetch(url: string, options: OperationOptions = {}): Promise<FetchNavigation> {
+    return this.client.request("navigateForFetch", { lease: this.lease, url, timeoutMs: options.timeoutMs }, options.signal) as Promise<FetchNavigation>;
   }
 
   evaluate(expression: string, options: OperationOptions = {}): Promise<unknown> {
@@ -155,10 +159,12 @@ export class BrowserClient {
     connected.on("close", () => this.disconnected(connected));
     const id = this.nextId++;
     const hello = new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
-    send(connected, { id, method: "hello", params: { session: this.options.session, headless: this.headless,
+    send(connected, { id, method: "hello", params: { version: BROKER_PROTOCOL_VERSION, session: this.options.session, headless: this.headless,
       x11Display: "browser" in this.source ? this.source.x11Display ?? null : null } });
-    try { await hello; }
-    catch (error) { connected.destroy(); throw error; }
+    try {
+      const version = await hello;
+      if (version !== BROKER_PROTOCOL_VERSION) throw new Error(protocolMismatch(BROKER_PROTOCOL_VERSION, version));
+    } catch (error) { connected.destroy(); throw error; }
     this.live = connected;
     return connected;
   }

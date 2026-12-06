@@ -5,7 +5,7 @@ import { connectBrowser, launchBrowser } from "../core/session.ts";
 import { publicBrowserError } from "../core/process.ts";
 import type { BrowserSession, BrowserTab } from "../core/types.ts";
 import { abortable } from "../web/async.ts";
-import { processAlive, receive, send, START_TIMEOUT_MS, type BrokerMessage, type BrokerPaths, type BrowserSource, type OpenResult, type Request, type TabInfo } from "./protocol.ts";
+import { BROKER_PROTOCOL_VERSION, protocolMismatch, processAlive, receive, send, START_TIMEOUT_MS, type BrokerMessage, type BrokerPaths, type BrowserSource, type OpenResult, type Request, type TabInfo } from "./protocol.ts";
 
 /** Recently used tabs per session; their union keeps broker-opened tabs alive. */
 const RECENT_TABS = 10;
@@ -145,6 +145,7 @@ export class Broker {
 
   private async handle(client: Client, request: Request, signal: AbortSignal): Promise<unknown> {
     if (request.method === "hello") {
+      if (request.params.version !== BROKER_PROTOCOL_VERSION) throw new Error(protocolMismatch(BROKER_PROTOCOL_VERSION, request.params.version));
       const source = this.options.source;
       if ("browser" in source) {
         const headless = source.headless ?? false;
@@ -158,7 +159,7 @@ export class Broker {
       }
       if (typeof request.params.session !== "string" || !request.params.session) throw new Error("A session ID is required.");
       client.session = request.params.session;
-      return null;
+      return BROKER_PROTOCOL_VERSION;
     }
     if (!client.session) throw new Error("Say hello first.");
     if (request.method === "release") {
@@ -178,6 +179,7 @@ export class Broker {
     const tab = await (await this.connection()).tab(entry.id);
     try {
       if (request.method === "navigate") return await tab.navigate(request.params.url, { signal, timeoutMs: request.params.timeoutMs });
+      if (request.method === "navigateForFetch") return await tab.navigateForFetch(request.params.url, { signal, timeoutMs: request.params.timeoutMs });
       if (request.method === "evaluate") return await tab.evaluate(request.params.expression, { signal, timeoutMs: request.params.timeoutMs });
       if (request.method === "screenshot") return await tab.screenshot();
       if (request.method === "focus") return await tab.focus();
