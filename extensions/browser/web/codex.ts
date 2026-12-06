@@ -23,7 +23,6 @@ export interface CodexResult {
 
 export interface CodexContent {
   md: string;
-  text?: string;
   preview: string;
   warnings: string[];
   results?: SearchResult[];
@@ -91,16 +90,14 @@ function unwrapLines(body: string[]): string[] | undefined {
   return expected === undefined ? undefined : lines;
 }
 
-function normalizeArticle(lines: string[]): { md: string; text: string } {
+function normalizeArticle(lines: string[]): string {
   const markdown: string[] = [];
-  const text: string[] = [];
   let fence: Fence | undefined;
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index]!;
     const after = nextFence(line, fence);
     if (fence || after) {
       markdown.push(line);
-      if (fence === after) text.push(line);
       fence = after;
       continue;
     }
@@ -114,19 +111,13 @@ function normalizeArticle(lines: string[]): { md: string; text: string } {
         const longest = Math.max(2, ...Array.from(code.join("\n").matchAll(/`+/g), match => match[0].length));
         const marker = "`".repeat(longest + 1);
         markdown.push(marker, ...code, marker);
-        text.push(...code);
         index = end;
         continue;
       }
     }
-    if (/^(?: {4}|\t)/.test(line)) { markdown.push(line); text.push(line); continue; }
-    const labeled = line.replace(PROSE_TOKEN, citationLabel);
-    markdown.push(labeled);
-    text.push(labeled.replace(/^ {0,3}#{1,6} +/, "")
-      .replace(/cite[^\r\n]+|【[^】\r\n]+】|(`+)(?!`)(.*?)\1(?!`)|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+|<https?:\/\/[^>\n]+>)\)/g,
-        (match, ticks: string | undefined, code: string, label: string | undefined, url: string) => ticks ? code : label === undefined ? match : `${label} (${url.replace(/^<|>$/g, "")})`));
+    markdown.push(/^(?: {4}|\t)/.test(line) ? line : line.replace(PROSE_TOKEN, citationLabel));
   }
-  return { md: markdown.join("\n"), text: text.join("\n") };
+  return markdown.join("\n");
 }
 
 export function formatCodex(kind: "search" | "fetch", response: CodexResponse, maxResults: number): CodexContent {
@@ -145,7 +136,6 @@ export function formatCodex(kind: "search" | "fetch", response: CodexResponse, m
       const duplicates = sources.length - results.length;
       return {
         md: formatSearchResults(results), preview: formatSearchResults(results.slice(0, maxResults), true),
-        text: results.length ? results.map((result, index) => `${index + 1}. ${result.title}\n${result.url}${result.snippet ? `\n${result.snippet}` : ""}`).join("\n\n") : "The search engine reported no results.",
         results, sourceCount: sources.length, returnedCount: Math.min(results.length, maxResults),
         warnings: duplicates ? [`Omitted ${duplicates} duplicate source URLs (ignoring fragments only); all source references remain in snapshot JSON.`] : [],
       };
@@ -171,8 +161,8 @@ export function formatCodex(kind: "search" | "fetch", response: CodexResponse, m
           warnings.push(`Omitted ${firstHeading} preamble lines before the title-matching article H1 and after a skip-content link; raw output retained.`);
         }
         warnings.push("Provider citation labels are retained without invented URLs; unknown references and unconfirmed navigation remain verbatim.");
-        const content = normalizeArticle(body);
-        return { ...content, preview: content.md, warnings };
+        const md = normalizeArticle(body);
+        return { md, preview: md, warnings };
       }
     }
   }

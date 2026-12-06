@@ -43,7 +43,7 @@ export const browserOutputSchema = Type.Union([
     remote: Type.Optional(Type.String()),
     url: Type.String(),
     title: Type.String(),
-    snapshot: Type.String({ description: "Snapshot ID for web_read" }),
+    snapshot: Type.String({ description: "Snapshot ID for web_snapshot_read" }),
     available: Type.Array(Type.String()),
     warnings: Type.Array(Type.String()),
     eval_result: Type.Optional(Type.Unknown({ description: "Complete eval result; null for undefined" })),
@@ -86,7 +86,7 @@ export function createBrowserTool(options: BrowserToolOptions) {
   const snapshots = options.snapshots ?? new SnapshotStore();
   const tool = defineTool({
     name: "browser", label: "Browser",
-    description: "Use a named tab of the browser shared by all Pi sessions: navigate with url, run JavaScript with eval (Promises are awaited), or list all tabs with list:true. Without tab, the call uses this session's last tab; a new tab name with url opens that tab. Returns the eval result as JSON, then the tab, URL and a snapshot ID that web_read reads (md, text, html, json, screenshot, before-screenshot). Calls on one tab run in order; different tabs run in parallel.",
+    description: "Use a named tab of the browser shared by all Pi sessions: navigate with url, run JavaScript with eval (Promises are awaited), or list all tabs with list:true. Without tab, the call uses this session's last tab; a new tab name with url opens that tab. Returns the eval result as JSON, then the tab, URL and a snapshot ID that web_snapshot_read reads (md, full-md, html, json, screenshot, before-screenshot). Calls on one tab run in order; different tabs run in parallel.",
     parameters: Type.Object({
       tab: Type.Optional(Type.String({ description: "Tab name. Omit for this session's last tab." })),
       url: Type.Optional(Type.String({ description: "HTTP(S) URL to navigate to before capture/eval. Omit to keep the current page." })),
@@ -142,7 +142,7 @@ export function createBrowserTool(options: BrowserToolOptions) {
         signal?.throwIfAborted();
         try {
           const capture = await capturePage(tab, { signal, timeoutMs: 5000 });
-          Object.assign(evidence, { html: capture.html, md: capture.md, text: capture.text, json: capture.json });
+          Object.assign(evidence, { html: capture.html, md: capture.md, fullMd: capture.fullMd, json: capture.json });
           evidence.metadata.capturedAt = capture.capturedAt;
           evidence.warnings!.push(...capture.warnings);
         } catch (error) {
@@ -174,7 +174,7 @@ export function createBrowserTool(options: BrowserToolOptions) {
         // The eval result is the payload and comes first, alone in its block.
         const payload = evalError ? truncateHead(`Evaluation error: ${evalError}`, { maxBytes: 4096, maxLines: 60 }).content : preview?.content;
         const receipt = [
-          ...(preview?.truncated ? ["Evaluation preview truncated; full captured result in web_read json."] : []),
+          ...(preview?.truncated ? ["Evaluation preview truncated; full captured result in web_snapshot_read json."] : []),
           `Tab: ${tab.name}${opened.created ? " (new)" : ""} in ${opened.browser}${remote === undefined ? "" : ` on remote ${remote}`}`,
           `Page: ${info.url} (${info.title})`,
           snapshotSummary(saved),

@@ -2,7 +2,7 @@
 
 phi's browser area (`extensions/browser/`): shared Chromium/CDP and
 Firefox/WebDriver BiDi infrastructure, plus `browser`, `web_search`, `web_fetch`,
-and `web_read` tools for Pi. It needs no hc terminal and depends on no other phi
+and `web_snapshot_read` tools for Pi. It needs no hc terminal and depends on no other phi
 area.
 
 Requires Node 24+ and a recent Chromium or Firefox on the browser host.
@@ -206,10 +206,10 @@ untrusted-content notice. Codemode scripts receive `structuredContent`:
 | Tool | `structuredContent` |
 |---|---|
 | `web_search` | `{results?: [{title, url, snippet}], markdown?, query, sourceCount?, snapshot?, available?, backend, tab?, fallbackReason?, retrievedAt, warnings}`; `markdown` holds the raw text when the backend format was not recognized and `results` is absent |
-| `web_fetch` | `{markdown, url, title?, snapshot?, available?, backend, tab?, fallbackReason?, retrievedAt, warnings}`; `markdown` is complete, not limited like the model preview |
+| `web_fetch` | `{markdown, url, title?, snapshot?, available?, backend, tab?, fallbackReason?, retrievedAt, warnings}`; `markdown` is the complete main content, not limited like the model preview |
 | `browser` | `{tab, new, browser, remote?, url, title, snapshot, available, warnings, eval_result?, eval_error?}`; `eval_result` is complete, also when the model preview is truncated |
 | `browser` with `list: true` | `{tabs: [{name, url, title, default, mine, lastSession?, lastUsedAt?, openedBy}]}`; `mine`: this session is `lastSession` |
-| `web_read` | `{snapshot, format, text?, image?, nextCursor?, available, createdAt, warnings}`; for `json`, `text` is the raw piece of the saved JSON text, not the envelope |
+| `web_snapshot_read` | `{snapshot, format, text?, image?, nextCursor?, available, createdAt, warnings}`; for `json`, `text` is the raw piece of the saved JSON text, not the envelope |
 
 - `web_search({query, max_results?})`: compact numbered titles, links, and excerpts,
   then a note with the snapshot ID and the result count. Browser results come from a
@@ -219,12 +219,12 @@ untrusted-content notice. Codemode scripts receive `structuredContent`:
   loading, challenges, and unsupported layouts. Excerpts are not fetched pages.
   Codex counts come from actual structured results; unknown formats remain raw
   with a warning and unknown count rather than pretending to enforce the limit.
-- `web_fetch({url})`: readable Markdown, then a note with the snapshot ID (and its
+- `web_fetch({url})`: Markdown of the page's main content, then a note with the snapshot ID (and its
   tab name with the browser backend), preview capped at
   **2000 lines / 50 KiB**. There is no format or mode argument. URLs must be
   HTTP(S) without embedded credentials. Cite the fetched URL. For standalone
   image documents, the browser backend returns a snapshot receipt instead of
-  extracted text. Use `web_read` with `format: "screenshot"` to view the rendered
+  extracted text. Use `web_snapshot_read` with `format: "screenshot"` to view the rendered
   page if the screenshot was saved; it is not the original image file. An image
   the browser cannot render returns an error, not a request for intervention.
 - `browser({tab?, url?, eval?, list?})`: use a named tab of the selected shared
@@ -242,9 +242,10 @@ untrusted-content notice. Codemode scripts receive `structuredContent`:
   errors retain the tab; screenshot failures do not discard completed eval/content.
   Inspect saved HTML first, screenshots for visual evidence. Concurrent calls on the
   same tab wait for each other; use separate tabs for parallel work.
-- `web_read({snapshot, format?, cursor?})`: read immutable saved evidence without
-  network, credentials, or changes to a live page. Default format is `md`; other
-  formats are `text`, `html`, `json`, `screenshot`, and `before-screenshot`.
+- `web_snapshot_read({snapshot, format?, cursor?})`: read immutable saved evidence without
+  network, credentials, or changes to a live page. Default format is `md`, the main
+  content; other formats are `full-md` (the whole page), `html`, `json`, `screenshot`,
+  and `before-screenshot`.
   The saved content (text, JSON envelope or image) comes first, then a note with
   warnings and, for text formats, `nextCursor`. Only `before-screenshot` captures pre-eval state, after optional navigation;
   there is no phase selector or other before format. Missing or expired evidence
@@ -377,7 +378,7 @@ not OS-user permissions.
 ### Saved evidence
 
 Browser captures eagerly generate all available formats at capture time, not
-lazily on read. Markdown, text, HTML, and structured inspection share one
+lazily on read. Both Markdown formats, HTML, and structured inspection share one
 synchronous composed-DOM observation; screenshots are separate eager captures
 with their own timestamps, not an atomic DOM/image freeze. Open shadow roots and
 slots are traversed without modifying the page. Readable extraction preserves
@@ -387,11 +388,19 @@ hidden content, live form values, and resource loads are omitted. Closed shadow
 roots, embedded documents, PDF viewer text, and canvas pixels are not extracted.
 Traversal and capture limits are reported as warnings.
 
+`md` holds the main content: the `main`, `[role="main"]` or `article` element with
+the most readable text, else the body. `full-md` holds the whole body with the same
+exclusions (navigation, footers, asides, forms, dialogs and hidden content); captures
+without a content selection (search pages, access checks, standalone images) have
+none. When the main content holds less than 5% of the page's readable text, a
+warning names `full-md`. JSON links and tables describe the main content.
+
 Codex saves normalized content when its format is recognized, structured search
 results, and the original response/provenance in JSON. Unknown formats remain
 raw with warnings. Original responses may contain an opaque encrypted field,
 retained within capture bounds; host credentials are never included. Codex has
-no rendered HTML or screenshots, and requesting them does not switch backends.
+no rendered HTML, whole-page Markdown or screenshots, and requesting them does not
+switch backends.
 
 The shared disk `SnapshotStore` defaults to **64 snapshots / 256 MiB per owner**,
 evicting oldest captures as needed. Text/JSON formats are bounded to **4 MiB each**;
@@ -487,7 +496,7 @@ external browser. Both engines keep the logical Host `127.0.0.1:9222` for
 WebSocket handshakes. Low-level CDP/BiDi clients retain endpoint support for owned
 launches and optionally dial a supplied `socketPath`.
 Executable discovery is shared with startup. `createWebTools()` (`web/`) returns
-search, fetch, and read definitions sharing its `snapshots` store; without a
+search, fetch, and snapshot-read definitions sharing its `snapshots` store; without a
 private store directory the default is a unique temporary path.
 
 `createBrowserTool({ browser, snapshots?, onSetup? })` in `browser-tool.ts`
@@ -502,7 +511,7 @@ From the phi root, after `npm install --ignore-scripts`:
 ```sh
 npm run check
 # Fast: no browser launched.
-node scripts/test.mjs test/browser/{snapshot-store,snapshot-regression,web-read,web-capture-expression,browser-selection,browser-command,backend-command,codex,browser-publisher}.test.ts
+node scripts/test.mjs test/browser/{snapshot-store,snapshot-regression,web-snapshot-read,web-capture-expression,browser-selection,browser-command,backend-command,codex,browser-publisher}.test.ts
 # Browser-heavy: one file at a time.
 for f in core-process core-research core-document capture web-extract-review web-final-capture web web-lifecycle web-backend broker browser-tool extension web-browser browser-remote; do
   node scripts/test.mjs test/browser/$f.test.ts

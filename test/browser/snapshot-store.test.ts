@@ -27,22 +27,21 @@ async function complete(store: SnapshotStore, id: string, format: SnapshotFormat
 test("snapshot storage is lazy, private, persisted, and detached from producer mutations", async t => {
   const store = await fixture(t);
   await assert.rejects(lstat(store.directory), { code: "ENOENT" });
-  const input = { kind: "fetch" as const, metadata: { url: "https://example.test/", title: "Original" }, md: "# Original\n世界😀", html: "<h1>Original</h1>", json: { links: [{ url: "https://example.test/link" }] }, screenshot: PNG, beforeScreenshot: PNG };
+  const input = { kind: "fetch" as const, metadata: { url: "https://example.test/", title: "Original" }, md: "# Original\n世界😀", fullMd: "Menu\n\n# Original\n世界😀", html: "<h1>Original</h1>", json: { links: [{ url: "https://example.test/link" }] }, screenshot: PNG, beforeScreenshot: PNG };
   const saving = store.save(input);
   input.md = "Changed";
   input.metadata.title = "Changed";
   input.json.links[0]!.url = "https://changed.test/";
   const info = await saving;
   assert.match(info.id, /^snap_[a-f0-9]{32}$/);
-  assert.deepEqual(info.available, ["md", "text", "html", "json", "screenshot", "before-screenshot"]);
+  assert.deepEqual(info.available, ["md", "full-md", "html", "json", "screenshot", "before-screenshot"]);
   assert.equal((await lstat(store.directory)).mode & 0o777, 0o700);
   assert.equal((await lstat(path.join(store.directory, info.id))).mode & 0o777, 0o700);
   for (const filename of Object.values(info.paths)) assert.equal((await lstat(filename)).mode & 0o777, 0o600);
   const restored = new SnapshotStore({ directory: store.directory });
   assert.deepEqual(await restored.info(info.id), info);
   assert.equal((await restored.read(info.id)).text, "# Original\n世界😀");
-  assert.equal((await restored.read(info.id, "text")).text, "# Original\n世界😀");
-  assert.match(info.warnings.join(" "), /Markdown fallback/);
+  assert.equal((await restored.read(info.id, "full-md")).text, "Menu\n\n# Original\n世界😀");
   const json = JSON.parse(await complete(restored, info.id, "json"));
   assert.equal(json.metadata.title, "Original");
   assert.equal(json.data.links[0].url, "https://example.test/link");
@@ -94,7 +93,7 @@ test("oversized structured keys omit entire entries with a warning, without rena
 test("Unicode-safe cursors bind snapshot and format and survive fresh store objects", async t => {
   const store = await fixture(t);
   const md = ("😀世界é".repeat(4500) + "\n").repeat(3) + "line\n".repeat(2400);
-  const info = await store.save({ kind: "browser", metadata: {}, md, text: md });
+  const info = await store.save({ kind: "browser", metadata: {}, md, fullMd: md });
   const first = await store.read(info.id);
   assert.ok(first.nextCursor);
   assert.ok(Buffer.byteLength(first.text!) <= 44 * 1024);
@@ -102,7 +101,7 @@ test("Unicode-safe cursors bind snapshot and format and survive fresh store obje
   const restored = new SnapshotStore({ directory: store.directory });
   assert.deepEqual(await restored.read(info.id, "md", first.nextCursor), await store.read(info.id, "md", first.nextCursor));
   assert.equal(await complete(restored, info.id, "md"), md);
-  await assert.rejects(restored.read(info.id, "text", first.nextCursor), { code: "invalid-cursor" });
+  await assert.rejects(restored.read(info.id, "full-md", first.nextCursor), { code: "invalid-cursor" });
   const other = await restored.save({ kind: "fetch", metadata: {}, md });
   await assert.rejects(restored.read(other.id, "md", first.nextCursor), { code: "invalid-cursor" });
   for (const cursor of ["../manifest.json", "123.bad", `0.${"0".repeat(64)}`, `${first.nextCursor}x`]) {

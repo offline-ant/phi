@@ -62,17 +62,17 @@ async function sdk(root: string, confirm?: ExtensionUIContext["confirm"], option
   const loaded = loader.getExtensions();
   assert.deepEqual(loaded.errors, []);
   const definitions = loaded.extensions.flatMap(extension => [...extension.tools.values()].map(tool => tool.definition));
-  assert.deepEqual(definitions.map(tool => tool.name).sort(), ["browser", "web_fetch", "web_read", "web_search"], "all four tools exist before session_start and allowlist selection");
+  assert.deepEqual(definitions.map(tool => tool.name).sort(), ["browser", "web_fetch", "web_search", "web_snapshot_read"], "all four tools exist before session_start and allowlist selection");
   const { session } = await createAgentSession({ cwd: root, agentDir: root, modelRuntime, model: fake.getModel(),
     sessionManager: SessionManager.inMemory(root), settingsManager, resourceLoader: loader,
-    tools: ["read", "browser", "web_search", "web_fetch", "web_read"], ...options,
+    tools: ["read", "browser", "web_search", "web_fetch", "web_snapshot_read"], ...options,
   });
   const errors: string[] = [];
   await session.bindExtensions({ mode: confirm ? "rpc" : "print", onError: error => errors.push(error.error),
     ...(confirm ? { uiContext: { ...session.extensionRunner.getUIContext(), confirm } } : {}),
   });
   assert.equal(started, true);
-  assert.deepEqual(session.agent.state.tools.map(tool => tool.name).sort(), ["browser", "read", "web_fetch", "web_read", "web_search"]);
+  assert.deepEqual(session.agent.state.tools.map(tool => tool.name).sort(), ["browser", "read", "web_fetch", "web_search", "web_snapshot_read"]);
   return {
     session, definitions, errors,
     snapshots: new SnapshotStore({ directory: path.join(root, "browser", session.sessionId, "snapshots") }),
@@ -113,8 +113,8 @@ test("static registration is lazy, Codex-only never requests a browser, and shut
     assert.equal((await host.run("web_search", { query: "fixture" })).details.backend, "codex");
     const fetched = await host.run("web_fetch", { url: "https://example.com/source" });
     assert.equal(fetched.details.backend, "codex");
-    assert.match(JSON.stringify((await host.run("web_read", { snapshot: fetched.details.snapshot })).content), /Fixture source/);
-    assert.equal(transport.mock.callCount(), 2, "web_read makes no transport request");
+    assert.match(JSON.stringify((await host.run("web_snapshot_read", { snapshot: fetched.details.snapshot })).content), /Fixture source/);
+    assert.equal(transport.mock.callCount(), 2, "web_snapshot_read makes no transport request");
     assert.deepEqual(await readdir(path.join(root, "browser")), [host.session.sessionId], "Codex saves evidence but creates no browser profiles");
     assert.deepEqual(await readdir(path.join(root, "browser", host.session.sessionId)), ["snapshots"]);
     const context = host.session.extensionRunner.createToolContext("late", undefined);
@@ -135,7 +135,7 @@ test("snapshot evidence and cursors survive reload and fork without copying othe
   t.after(async () => { for (const host of hosts) await host.close(); await rm(root, { recursive: true, force: true }); });
   const fetched = await parent.run("web_fetch", { url: "https://example.com/durable" });
   const snapshot = snapshotId(fetched);
-  const firstPage = await parent.run("web_read", { snapshot });
+  const firstPage = await parent.run("web_snapshot_read", { snapshot });
   const cursor = firstPage.details.nextCursor;
   assert(typeof cursor === "string" && cursor);
   const previousFile = parent.session.sessionFile!;
@@ -144,7 +144,7 @@ test("snapshot evidence and cursors survive reload and fork without copying othe
   const reloaded = await sdk(root, undefined, { sessionManager: SessionManager.open(previousFile), sessionStartEvent: { type: "session_start", reason: "reload" } });
   hosts.push(reloaded);
   assert.equal(reloaded.session.sessionId, originalSession);
-  const continuation = await reloaded.run("web_read", { snapshot, cursor });
+  const continuation = await reloaded.run("web_snapshot_read", { snapshot, cursor });
   assert.match(JSON.stringify(continuation.content), /Saved evidence/);
   const parentBase = path.dirname(reloaded.snapshots.directory);
   for (const name of ["manual", "research"]) {
@@ -159,7 +159,7 @@ test("snapshot evidence and cursors survive reload and fork without copying othe
   assert.deepEqual(await readdir(path.dirname(child.snapshots.directory)), ["snapshots"]);
   assert.deepEqual((await child.snapshots.info(snapshot)).available, fetched.details.available);
   await rm(reloaded.snapshots.directory, { recursive: true });
-  const inherited = await child.run("web_read", { snapshot, cursor });
+  const inherited = await child.run("web_snapshot_read", { snapshot, cursor });
   assert.deepEqual(inherited.content, continuation.content, "fork retains cursor keys and has an independent evidence copy");
   const independent = await sdk(root);
   hosts.push(independent);
@@ -181,7 +181,7 @@ test("failed snapshot fork blocks tools instead of silently starting an empty st
   assert.equal(host.errors.length, 1);
   assert.match(host.errors[0]!, /operation lock/);
   host.errors.length = 0;
-  const read = host.definitions.find(tool => tool.name === "web_read")!;
+  const read = host.definitions.find(tool => tool.name === "web_snapshot_read")!;
   await assert.rejects(read.execute("locked", { snapshot: saved.id }, undefined, undefined, host.session.extensionRunner.createToolContext("locked", undefined)), /operation lock/);
   await assert.rejects(stat(host.snapshots.directory), { code: "ENOENT" });
 });
@@ -359,10 +359,10 @@ for (const browser of ["chromium", "firefox"] as const) {
     const otherEvidence = await second.snapshots.info(snapshotId(secondManual));
     assert.notEqual(path.dirname(manualEvidence.paths.html!), path.dirname(otherEvidence.paths.html!));
     await assert.rejects(second.snapshots.info(snapshotId(firstManual)), /expired|not present/, "evidence stays per session");
-    const html = await first.run("web_read", { snapshot: firstManual.details.snapshot, format: "html" });
+    const html = await first.run("web_snapshot_read", { snapshot: firstManual.details.snapshot, format: "html" });
     assert.match(JSON.stringify(html.content), /Manual edit/);
     for (const format of ["screenshot", "before-screenshot"]) {
-      const image = await first.run("web_read", { snapshot: firstManual.details.snapshot, format });
+      const image = await first.run("web_snapshot_read", { snapshot: firstManual.details.snapshot, format });
       assert(image.content.some(block => block.type === "image" && block.mimeType === "image/png"));
     }
     assert.match(JSON.stringify((await first.run("read", { path: manualEvidence.paths.html! })).content), /Manual edit/);
@@ -372,7 +372,7 @@ for (const browser of ["chromium", "firefox"] as const) {
     const attention = await first.run("web_fetch", { url: `${origin}/attention` });
     assert.equal(attention.details.backend, "browser");
     assert.match(JSON.stringify(attention.content), /Human supplied readable article/);
-    assert.match(JSON.stringify((await first.run("web_read", { snapshot: attention.details.snapshot })).content), /Human supplied readable article/);
+    assert.match(JSON.stringify((await first.run("web_snapshot_read", { snapshot: attention.details.snapshot })).content), /Human supplied readable article/);
     assert.equal(confirmations, 1);
     assert.equal(attentionNavigations, 2, "each session navigates once; Continue never repeats navigation");
     await second.run("web_fetch", { url: `${origin}/attention` });

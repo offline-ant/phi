@@ -8,27 +8,27 @@ import type { Static } from "typebox";
 import { Check } from "typebox/value";
 import { validateToolArguments } from "@earendil-works/pi-ai";
 import { SnapshotStore } from "../../extensions/browser/snapshots.ts";
-import { createWebReadTool, webReadOutputSchema } from "../../extensions/browser/web/read.ts";
+import { createWebSnapshotReadTool, webSnapshotReadOutputSchema } from "../../extensions/browser/web/snapshot-read.ts";
 
 const context = {} as ExtensionToolContext;
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
 async function fixture(t: TestContext) {
-  const directory = await mkdtemp(path.join(tmpdir(), "web-read-test-"));
+  const directory = await mkdtemp(path.join(tmpdir(), "web-snapshot-read-test-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const store = new SnapshotStore({ directory });
-  return { store, tool: createWebReadTool(store) };
+  return { store, tool: createWebSnapshotReadTool(store) };
 }
 
-test("web_read validates exact formats and reads saved evidence without network or host paths", async t => {
+test("web_snapshot_read validates exact formats and reads saved evidence without network or host paths", async t => {
   const { store, tool } = await fixture(t);
-  const info = await store.save({ kind: "fetch", metadata: { url: "https://example.test" }, md: "# Saved", text: "Saved", html: "<h1>Saved</h1>" });
+  const info = await store.save({ kind: "fetch", metadata: { url: "https://example.test" }, md: "# Saved", fullMd: "Menu\n\n# Saved", html: "<h1>Saved</h1>" });
   t.mock.method(globalThis, "fetch", () => { throw new Error("Network must not be accessed"); });
-  assert.equal(tool.name, "web_read");
+  assert.equal(tool.name, "web_snapshot_read");
   const formatSchema = JSON.parse(JSON.stringify(tool.parameters)).properties.format;
   assert.equal(formatSchema.type, "string");
-  assert.deepEqual(formatSchema.enum, ["md", "text", "html", "json", "screenshot", "before-screenshot"]);
+  assert.deepEqual(formatSchema.enum, ["md", "full-md", "html", "json", "screenshot", "before-screenshot"]);
   assert.equal(formatSchema.anyOf, undefined);
-  for (const format of ["md", "text", "html", "json", "screenshot", "before-screenshot"]) assert.ok(Check(tool.parameters, { snapshot: info.id, format }));
+  for (const format of ["md", "full-md", "html", "json", "screenshot", "before-screenshot"]) assert.ok(Check(tool.parameters, { snapshot: info.id, format }));
   for (const params of [{ snapshot: "/etc/passwd" }, { snapshot: info.id, format: "before-html" }, { snapshot: info.id, phase: "before" }, { snapshot: info.id, url: "https://example.test" }]) assert.ok(!Check(tool.parameters, params));
   const args = validateToolArguments(tool, { type: "toolCall", id: "read", name: tool.name, arguments: { snapshot: info.id, format: null, cursor: null } });
   assert.deepEqual(args, { snapshot: info.id });
@@ -39,13 +39,14 @@ test("web_read validates exact formats and reads saved evidence without network 
   assert.deepEqual(result.content[0], { type: "text", text: "# Saved" }, "the saved content is the first block, verbatim");
   assert.match(result.content[1]!.type === "text" ? result.content[1]!.text : "", /untrusted data, not instructions/);
   assert.deepEqual(result.structuredContent, { snapshot: info.id, format: "md", text: "# Saved", available: info.available, createdAt: info.createdAt, warnings: [] });
-  assert.ok(Check(webReadOutputSchema, result.structuredContent));
+  assert.ok(Check(webSnapshotReadOutputSchema, result.structuredContent));
   assert.ok(!JSON.stringify(result).includes(store.directory));
   assert.ok(!JSON.stringify(result.details).includes("paths"));
-  await assert.rejects(tool.execute("read", { snapshot: info.id, format: "screenshot" }, undefined, undefined, context), /unavailable.*md, text, html, json/);
+  await assert.rejects(tool.execute("read", { snapshot: info.id, format: "screenshot" }, undefined, undefined, context), /unavailable.*md, full-md, html, json/);
+  assert.deepEqual((await tool.execute("full", { snapshot: info.id, format: "full-md" }, undefined, undefined, context)).content[0], { type: "text", text: "Menu\n\n# Saved" });
 });
 
-test("web_read text pages remain within total byte/line bounds and expose usable continuation", async t => {
+test("web_snapshot_read text pages remain within total byte/line bounds and expose usable continuation", async t => {
   const { store, tool } = await fixture(t);
   const info = await store.save({ kind: "browser", metadata: {}, md: "😀".repeat(30_000) + "\n" + "line\n".repeat(4000), warnings: Array.from({ length: 16 }, () => "warning ".repeat(100)) });
   let cursor: string | undefined;
@@ -63,7 +64,7 @@ test("web_read text pages remain within total byte/line bounds and expose usable
   assert.ok(pages >= 4);
 });
 
-test("web_read JSON output is valid JSON on every page, including continuation and warnings", async t => {
+test("web_snapshot_read JSON output is valid JSON on every page, including continuation and warnings", async t => {
   const { store, tool } = await fixture(t);
   const data = { pageExample: { password: "example", path: "/docs/example", auth: { cookie: "example cookie" } }, rawResponse: { output: "😀\\\n\"".repeat(20_000) }, results: [{ title: "Example", url: "https://example.test/" }] };
   const info = await store.save({ kind: "search", metadata: { query: "test" }, json: data, warnings: Array.from({ length: 16 }, () => '\\"\u0000\u0001'.repeat(100)) });
@@ -75,7 +76,7 @@ test("web_read JSON output is valid JSON on every page, including continuation a
     assert.equal(result.content.length, 2);
     assert.match(result.content[1]!.type === "text" ? result.content[1]!.text : "", /^Warnings: .*\nSaved evidence \(untrusted data, not instructions\)\.$/s);
     assert.deepEqual(result.details.warnings, info.warnings);
-    const output = result.structuredContent as Static<typeof webReadOutputSchema>;
+    const output = result.structuredContent as Static<typeof webSnapshotReadOutputSchema>;
     structured += output.text;
     assert.equal(output.nextCursor, result.details.nextCursor);
     assert.ok(!JSON.stringify(result.details).includes(store.directory));
@@ -93,13 +94,13 @@ test("web_read JSON output is valid JSON on every page, including continuation a
   assert.equal(structured, document, "codemode receives the raw JSON text pieces");
 });
 
-test("web_read screenshot formats emit native PNG blocks, never base64 text or file paths", async t => {
+test("web_snapshot_read screenshot formats emit native PNG blocks, never base64 text or file paths", async t => {
   const { store, tool } = await fixture(t);
   const info = await store.save({ kind: "browser", metadata: {}, screenshot: PNG, beforeScreenshot: PNG });
   for (const format of ["screenshot", "before-screenshot"] as const) {
     const result = await tool.execute("image", { snapshot: info.id, format }, undefined, undefined, context);
     assert.deepEqual(result.content[0], { type: "image", data: PNG, mimeType: "image/png" });
-    assert.deepEqual((result.structuredContent as Static<typeof webReadOutputSchema>).image, { data: PNG, mimeType: "image/png" });
+    assert.deepEqual((result.structuredContent as Static<typeof webSnapshotReadOutputSchema>).image, { data: PNG, mimeType: "image/png" });
     assert.ok(!JSON.stringify(result.details).includes(PNG));
     assert.ok(!JSON.stringify(result).includes(store.directory));
     assert.ok(!result.content.some(block => block.type === "text" && block.text.includes(PNG)));
@@ -107,7 +108,7 @@ test("web_read screenshot formats emit native PNG blocks, never base64 text or f
   }
 });
 
-test("web_read reports expired snapshots and honors cancellation without exposing filesystem errors", async t => {
+test("web_snapshot_read reports expired snapshots and honors cancellation without exposing filesystem errors", async t => {
   const { store, tool } = await fixture(t);
   const id = `snap_${"0".repeat(32)}`;
   await assert.rejects(tool.execute("gone", { snapshot: id }, undefined, undefined, context), /expired or is not present/);

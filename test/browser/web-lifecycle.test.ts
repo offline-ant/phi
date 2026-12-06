@@ -32,7 +32,7 @@ class FixtureTab implements ResearchTab {
     if (expression === captureExpression("fetch", "duckduckgo") || expression === captureExpression("search", "duckduckgo")) {
       this.captures++;
       if (this.captureError) throw this.captureError;
-      return { html: "<main>Captured fixture</main>", md: "# Readable fixture", text: "Readable fixture", json: { ...inspection, captured: true }, warnings: [], capturedAt: new Date().toISOString() };
+      return { html: "<main>Captured fixture</main>", md: "# Readable fixture", ...(expression === captureExpression("fetch", "duckduckgo") ? { fullMd: "Menu\n\n# Readable fixture" } : {}), json: { ...inspection, captured: true }, warnings: [], capturedAt: new Date().toISOString() };
     }
     if (this.error) throw this.error;
     return inspection;
@@ -191,7 +191,7 @@ test("browser snapshots eagerly save full captured results and evidence, includi
   assert.equal(browser.tabs[0]!.captures, 1);
   assert.equal(browser.tabs[0]!.screenshots, 1);
   const id = result.snapshot!.id;
-  assert.deepEqual(result.snapshot!.available, ["md", "text", "html", "json", "screenshot"]);
+  assert.deepEqual(result.snapshot!.available, ["md", "html", "json", "screenshot"]);
   assert.match((await snapshots.read(id, "md")).text!, /Source 18/);
   const json = JSON.parse(JSON.parse((await snapshots.read(id, "json")).text!).chunk);
   assert.equal(json.data.results.length, 18);

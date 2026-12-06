@@ -134,6 +134,8 @@ function observePage(kind: "search" | "fetch", engine: "duckduckgo" | "bing" | "
   };
 
   let selected = body;
+  // Markdown of the whole page beside the selected main content; artifacts only.
+  let fullMarkdown: string | undefined;
   const finish = () => {
     noteLimits();
     if (artifacts) {
@@ -184,7 +186,7 @@ function observePage(kind: "search" | "fetch", engine: "duckduckgo" | "bing" | "
       const text = selected ? plain(selected, maxText, !!result.attention).trim() : "";
       result.capture = {
         capturedAt, html: prefix + content + suffix,
-        md: result.markdown || text, text,
+        md: result.markdown || text, ...(fullMarkdown === undefined ? {} : { fullMd: fullMarkdown }),
         json: {
           ...result, links, tables,
           capture: {
@@ -219,7 +221,7 @@ function observePage(kind: "search" | "fetch", engine: "duckduckgo" | "bing" | "
       const rendered = document.contentType === "image/svg+xml"
         ? root?.localName === "svg" && root.namespaceURI === "http://www.w3.org/2000/svg" && !document.querySelector("parsererror")
         : image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0;
-      if (rendered) result.markdown = 'Standalone image document; no page text to extract. Use `web_read` with `format: "screenshot"` to view the browser rendering if available.';
+      if (rendered) result.markdown = 'Standalone image document; no page text to extract. Use `web_snapshot_read` with `format: "screenshot"` to view the browser rendering if available.';
       else result.unsupported = "The browser could not render this standalone image. Inspect the image in the research tab.";
     }
     return finish();
@@ -312,12 +314,18 @@ function observePage(kind: "search" | "fetch", engine: "duckduckgo" | "bing" | "
   // Match standalone loading labels with decorative punctuation/spinners, not
   // ordinary article prose such as "Loading files is useful".
   const loading = (node: Snapshot): boolean => matches(node, '[aria-busy="true"]') || /^(?:loading(?:\s+(?:content|page))?|please wait)[^\w]*$/i.test(plain(node, 200).trim());
-  const mains = elements.filter(node => matches(node, 'main, [role="main"]'));
-  const articles = elements.filter(node => matches(node, "article"));
+  const candidates = elements.filter(node => matches(node, 'main, [role="main"], article'));
   const usable = (node: Snapshot) => node.readable > 0 && !loading(node);
-  const root = mains.find(usable) ?? articles.find(usable) ?? mains[0] ?? articles[0] ?? body;
+  // The largest, not the first: pages also put sign-in boxes, teasers and sidebars in <article>.
+  const root = candidates.filter(usable).reduce<Snapshot | undefined>((largest, node) => largest && largest.readable >= node.readable ? largest : node, undefined)
+    ?? candidates[0] ?? body;
   selected = root;
   if (loading(root) || !root.readable) { result.ready = false; return finish(); }
+  if (root !== body && root.readable * 20 < body.readable) {
+    omitted.add(`Selected <${root.element!.tagName.toLowerCase()}> holds ${root.readable} of ${body.readable} readable characters; web_snapshot_read format full-md has the whole page.`);
+  }
+  // Links and tables in the json describe the selected content only.
+  let collecting = artifacts;
   const blocks: string[] = [];
   let rendered = 0;
   const emit = (text: string): string => {
@@ -430,7 +438,7 @@ function observePage(kind: "search" | "fetch", engine: "duckduckgo" | "bing" | "
       if (headerRows === cells.length && headerRows > 1 && rows[0].element?.parentElement?.tagName !== "THEAD") headerRows = 1;
       const caption = node.children.find(child => child.element?.tagName === "CAPTION");
       const captionText = caption ? plain(caption, 6000).trim() : "";
-      if (artifacts) tables.push({
+      if (collecting) tables.push({
         caption: metadataText(captionText), rows: rows.length, columns: width, headerRows,
         representation: fallback ? "source-rows" : "span-grid",
         ...(fallback ? {
@@ -495,7 +503,7 @@ function observePage(kind: "search" | "fetch", engine: "duckduckgo" | "bing" | "
       const label = node.children.map(render).join("").trim();
       const url = destination(node);
       if (url && label) {
-        if (artifacts) links.push({ text: metadataText(plain(node, 6000).replace(/\s+/g, " ").trim()), url });
+        if (collecting) links.push({ text: metadataText(plain(node, 6000).replace(/\s+/g, " ").trim()), url });
         return emit("[") + label + emit(`](<${url.replace(/[<>\\]/g, character => encodeURIComponent(character))}>)`);
       }
       return label;
@@ -514,9 +522,17 @@ function observePage(kind: "search" | "fetch", engine: "duckduckgo" | "bing" | "
     if (["P", "DIV", "SECTION", "ARTICLE", "MAIN", "DL", "DT", "DD", "FIGURE", "FIGCAPTION"].includes(tag)) return emit("\n\n") + content.trim() + emit("\n\n");
     return content;
   };
-  const markdown = render(root).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim().replace(/\u0000CODE(\d+)\u0000/g, (_match, index: string) => blocks[Number(index)] ?? "");
-  if (markdown.length > maxText) limited = true;
-  result.markdown = markdown.slice(0, maxText);
+  const toMarkdown = (node: Snapshot): string => {
+    rendered = 0;
+    const markdown = render(node).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim().replace(/\u0000CODE(\d+)\u0000/g, (_match, index: string) => blocks[Number(index)] ?? "");
+    if (markdown.length > maxText) limited = true;
+    return markdown.slice(0, maxText);
+  };
+  result.markdown = toMarkdown(root);
+  if (artifacts) {
+    collecting = false;
+    fullMarkdown = root === body ? result.markdown : toMarkdown(body);
+  }
   return finish();
 }
 

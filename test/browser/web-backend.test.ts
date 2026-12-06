@@ -87,7 +87,7 @@ test("backend state captures host/environment/default precedence and validates o
 test("both web tools follow overrides without changing names, schemas, or actual-backend details", async t => {
   const set = createWebTools({ settings: { backend: "auto" }, browser: () => unusedClient });
   t.after(() => set.close());
-  assert.deepEqual(set.tools.map(tool => tool.name), ["web_search", "web_fetch", "web_read"]);
+  assert.deepEqual(set.tools.map(tool => tool.name), ["web_search", "web_fetch", "web_snapshot_read"]);
   assert.deepEqual(Object.keys(set.tools[0]!.parameters.properties), ["query", "max_results"]);
   assert.deepEqual(Object.keys(set.tools[1]!.parameters.properties), ["url"]);
   let authCalls = 0;

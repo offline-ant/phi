@@ -4,13 +4,14 @@ import { lstat, mkdir, open, readdir, realpath, rename, rm, rmdir } from "node:f
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-export type SnapshotFormat = "md" | "text" | "html" | "json" | "screenshot" | "before-screenshot";
+/** md is the selected main content, full-md the whole page. */
+export type SnapshotFormat = "md" | "full-md" | "html" | "json" | "screenshot" | "before-screenshot";
 /** Page evidence only. Producers must exclude host credentials and host-generated artifact paths. */
 export interface SnapshotInput {
   kind: "search" | "fetch" | "browser";
   metadata: Record<string, unknown>;
   md?: string;
-  text?: string;
+  fullMd?: string;
   html?: string;
   screenshot?: string;
   beforeScreenshot?: string;
@@ -38,9 +39,10 @@ export interface SnapshotRead {
   nextCursor?: string;
 }
 
-const FORMATS: SnapshotFormat[] = ["md", "text", "html", "json", "screenshot", "before-screenshot"];
-const FILES: Record<SnapshotFormat, string> = {
-  md: "content.md", text: "content.txt", html: "content.html", json: "content.json",
+const FORMATS: SnapshotFormat[] = ["md", "full-md", "html", "json", "screenshot", "before-screenshot"];
+/** Each format's artifact file in a snapshot directory, beside manifest.json. */
+export const SNAPSHOT_FILES: Record<SnapshotFormat, string> = {
+  md: "content.md", "full-md": "content-full.md", html: "content.html", json: "content.json",
   screenshot: "screenshot.png", "before-screenshot": "before-screenshot.png",
 };
 const ID = /^snap_[a-f0-9]{32}$/;
@@ -209,7 +211,7 @@ export class SnapshotStore {
         }
       } catch (error) {
         if (error instanceof SnapshotError) throw error;
-        // Native filesystem errors contain host paths; never forward them to web_read.
+        // Native filesystem errors contain host paths; never forward them to web_snapshot_read.
         throw new SnapshotError("unavailable", "Snapshot storage is unavailable; its private files may have been removed or become inaccessible.");
       }
     });
@@ -230,13 +232,12 @@ export class SnapshotStore {
     const artifacts = new Map<SnapshotFormat, Buffer>();
     const budget = Math.min(this.maxBytes - Math.min(MANIFEST_BYTES, Math.ceil(this.maxBytes / 4)), 24 * MiB);
     const formatLimit = Math.min(CAPTURE_BYTES, Math.floor(budget / FORMATS.length));
-    for (const [format, value] of [["md", input.md], ["text", input.text ?? input.md], ["html", input.html]] as const) {
+    for (const [format, value] of [["md", input.md], ["full-md", input.fullMd], ["html", input.html]] as const) {
       if (value === undefined) continue;
       const saved = prefix(value, formatLimit);
       artifacts.set(format, Buffer.from(saved));
       if (saved !== value) warnings.push(`${format} truncated at ${formatLimit} bytes during capture.`);
     }
-    if (input.text === undefined && input.md !== undefined) warnings.push("Text uses the captured Markdown fallback; Markdown syntax is retained.");
     for (const [format, value] of [["screenshot", input.screenshot], ["before-screenshot", input.beforeScreenshot]] as const) {
       if (value === undefined) continue;
       const imageLimit = Math.min(formatLimit, IMAGE_BYTES);
@@ -267,7 +268,7 @@ export class SnapshotStore {
       await mkdir(pending, { mode: 0o700 });
       try {
         for (const [format, data] of artifacts) {
-          const handle = await open(path.join(pending, FILES[format]), "wx", 0o600);
+          const handle = await open(path.join(pending, SNAPSHOT_FILES[format]), "wx", 0o600);
           try { await handle.writeFile(data); } finally { await handle.close(); }
         }
         const handle = await open(path.join(pending, "manifest.json"), "wx", 0o600);
@@ -315,7 +316,7 @@ export class SnapshotStore {
 
   private describe(manifest: Manifest): SnapshotInfo {
     return { id: manifest.id, kind: manifest.kind, createdAt: manifest.createdAt, available: [...manifest.available], warnings: [...manifest.warnings],
-      paths: Object.fromEntries(manifest.available.map(format => [format, path.join(this.directory, manifest.id, FILES[format])])) };
+      paths: Object.fromEntries(manifest.available.map(format => [format, path.join(this.directory, manifest.id, SNAPSHOT_FILES[format])])) };
   }
 
   info(id: string): Promise<SnapshotInfo> {
@@ -325,7 +326,7 @@ export class SnapshotStore {
 
   read(id: string, format: SnapshotFormat = "md", cursor?: string): Promise<SnapshotRead> {
     validateId(id);
-    if (!FORMATS.includes(format)) throw new SnapshotError("unavailable", "Unknown snapshot format. Choose md, text, html, json, screenshot, or before-screenshot.");
+    if (!FORMATS.includes(format)) throw new SnapshotError("unavailable", "Unknown snapshot format. Choose md, full-md, html, json, screenshot, or before-screenshot.");
     return this.run(async () => {
       const manifest = await this.manifest(id);
       if (!manifest.available.includes(format)) throw new SnapshotError("unavailable", `Snapshot ${id}: ${format} unavailable. Available: ${manifest.available.join(", ")}. ${manifest.warnings.join(" ")}`);
@@ -340,7 +341,7 @@ export class SnapshotStore {
         }
         offset = Number(match[1]);
       }
-      const data = await privateRead(path.join(this.directory, id, FILES[format]), CAPTURE_BYTES + MANIFEST_BYTES);
+      const data = await privateRead(path.join(this.directory, id, SNAPSHOT_FILES[format]), CAPTURE_BYTES + MANIFEST_BYTES);
       if (data.length !== manifest.sizes[format]) throw new SnapshotError("corrupt", `Snapshot ${id}: saved artifact size changed.`);
       if (image) {
         if (data.length > IMAGE_BYTES) throw new SnapshotError("unavailable", "Saved screenshot exceeds the 1 MiB image read limit; capture a smaller image.");

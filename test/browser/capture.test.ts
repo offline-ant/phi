@@ -10,7 +10,7 @@ import { launchBrowser, type BrowserTab } from "../../extensions/browser/core/in
 import { inspectionExpression, type PageInspection } from "../../extensions/browser/web/extract.ts";
 
 test("capturePage evaluates once and never obtains HTML, metadata or screenshots separately", async () => {
-  const expected: PageCapture = { html: "<body>One state</body>", md: "One state", text: "One state", json: { url: "https://example.test/", title: "One state", ready: true, noResults: false, results: [], markdown: "One state", limitations: [] }, warnings: [], capturedAt: "2026-01-01T00:00:00.000Z" };
+  const expected: PageCapture = { html: "<body>One state</body>", md: "One state", fullMd: "One state", json: { url: "https://example.test/", title: "One state", ready: true, noResults: false, results: [], markdown: "One state", limitations: [] }, warnings: [], capturedAt: "2026-01-01T00:00:00.000Z" };
   let calls = 0;
   const unexpected = async (): Promise<never> => { throw new Error("Separate observation is forbidden"); };
   const tab: BrowserTab = {
@@ -23,6 +23,8 @@ test("capturePage evaluates once and never obtains HTML, metadata or screenshots
 });
 
 const pages: Record<string, string> = {
+  "/sidebar-article": `<article><a href="/login">Sign in</a></article><div class="post"><h1>Story outside any article</h1><p>${"Story text. ".repeat(40)}</p></div><article><p>Teaser</p></article>`,
+  "/largest-article": `<article><a href="/login">Sign in</a></article><article><h1>Main story</h1><p>${"Story text. ".repeat(10)}</p></article>`,
   "/semantic": `<nav><button>Navigation noise</button></nav><main><h1>Observed article</h1>
     <p>A <button>meaningful value</button> and <a href="/api"><code>call(  x  )</code></a>.</p>
     <button aria-label="Copy code">Copy</button><div role="toolbar"><button>Tools noise</button></div>
@@ -79,8 +81,8 @@ test("capture preserves composed semantics as inert HTML, Markdown, text and str
         assert.match(result.md, /```python\nprint\("hello"\)\n```/);
         assert.match(result.md, /Diagram description/);
         assert.doesNotMatch(result.md, /noise|Copy|javascript:|Do not retain/);
-        assert.doesNotMatch(result.text, /noise|Copy|Do not retain/);
-        assert.match(result.text, /call\(  x  \)/);
+        assert.doesNotMatch(result.fullMd!, /noise|Copy|javascript:|Do not retain/);
+        assert.match(result.fullMd!, /call\(  x  \)/);
         assert.match(result.html, /Content-Security-Policy/);
         assert.doesNotMatch(result.html, /<script|onclick=|javascript:|src=|Do not retain/);
         assert.match(JSON.stringify(result.json.links), /Accessible destination/);
@@ -88,6 +90,18 @@ test("capture preserves composed semantics as inert HTML, Markdown, text and str
         const inspection = await tab.evaluate(inspectionExpression("fetch", "duckduckgo")) as PageInspection;
         assert.equal(inspection.markdown, result.md);
         assert.ok(!("capture" in inspection), "polling must not serialize artifact HTML");
+      });
+      await t.test("selects the largest article; full-md holds the whole page and a small selection warns", async () => {
+        const largest = await capture("/largest-article");
+        assert.match(largest.md, /# Main story/);
+        assert.doesNotMatch(largest.md, /Sign in/);
+        assert.ok(!largest.warnings.some(warning => /^Selected </.test(warning)));
+        const sidebar = await capture("/sidebar-article");
+        assert.doesNotMatch(sidebar.md, /Story outside/);
+        assert.match(sidebar.fullMd!, /# Story outside any article[\s\S]*Teaser/);
+        const warning = sidebar.warnings.find(warning => /^Selected </.test(warning));
+        assert.match(warning ?? "", /^Selected <article> holds 7 of \d+ readable characters; web_snapshot_read format full-md has the whole page\.$/);
+        assert.deepEqual((sidebar.json.links as { text: string }[]).map(link => link.text), ["Sign in"], "json links describe the selected content");
       });
       await t.test("aligns spans and stacked headers without inventing a header from data", async () => {
         const result = await capture("/tables");
@@ -115,7 +129,7 @@ test("capture preserves composed semantics as inert HTML, Markdown, text and str
         const before = await tab.evaluate(source);
         const result = await capturePage(tab);
         assert.equal(await tab.evaluate(source), before);
-        for (const content of [result.html, result.md, result.text]) {
+        for (const content of [result.html, result.md, result.fullMd!]) {
           assert.equal(content.match(/Slotted exactly once/g)?.length, 1);
           assert.match(content, /Shadow heading/);
           assert.match(content, /Shadow value/);
@@ -128,12 +142,13 @@ test("capture preserves composed semantics as inert HTML, Markdown, text and str
         const result = await capture("/challenge");
         assert.match(String(result.json.attention), /human verification/);
         assert.match(result.html, /verify you are human/);
-        assert.match(result.text, /verify you are human/);
+        assert.match(result.md, /verify you are human/);
+        assert.equal(result.fullMd, undefined, "no content was selected");
       });
       await t.test("escaped HTML, text and Markdown remain bounded with explicit capture limits", async () => {
         const result = await capture("/bounded");
         assert.ok(result.html.length <= 2 * 1024 * 1024);
-        assert.ok(result.text.length <= 512 * 1024);
+        assert.ok(result.fullMd!.length <= 512 * 1024);
         assert.ok(result.md.length <= 512 * 1024);
         assert.equal((result.json.capture as { incomplete: boolean }).incomplete, true);
         assert.ok(result.warnings.some(warning => /limit|incomplete/.test(warning)));

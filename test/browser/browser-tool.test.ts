@@ -62,7 +62,7 @@ for (const engine of ["chromium", "firefox"] as const) {
     assert.deepEqual([first.structuredContent.tab, first.structuredContent.new, first.structuredContent.snapshot, first.structuredContent.eval_result],
       [name, true, first.details.snapshot, "Edited fixture"]);
     const saved = await snapshots.info(first.details.snapshot);
-    assert.deepEqual(saved.available, ["md", "text", "html", "json", "screenshot", "before-screenshot"]);
+    assert.deepEqual(saved.available, ["md", "full-md", "html", "json", "screenshot", "before-screenshot"]);
     assert.match(await readFile(saved.paths.html!, "utf8"), /Edited fixture/);
     assert.doesNotMatch(text(first), /\/tmp\//);
     for (const file of Object.values(saved.paths)) assert.equal((await stat(file)).mode & 0o777, 0o600);

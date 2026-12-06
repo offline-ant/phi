@@ -16,7 +16,7 @@ const inspect = (patch: Partial<PageInspection> = {}): PageInspection => ({
   results: [], markdown: "Polled content", limitations: [], ...patch,
 });
 const capture = (inspection: PageInspection): PageCapture => ({
-  html: `<main>${inspection.markdown}</main>`, md: inspection.markdown, text: inspection.markdown,
+  html: `<main>${inspection.markdown}</main>`, md: inspection.markdown, fullMd: inspection.markdown,
   json: { ...inspection }, warnings: inspection.limitations, capturedAt: new Date().toISOString(),
 });
 

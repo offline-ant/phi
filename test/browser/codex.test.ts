@@ -29,7 +29,6 @@ test("actual Codex wire shape uses structured search results, not citation-delim
     assert.doesNotMatch(content.preview, /Article dump|raw page body|turn0search|synthetic opaque/);
     assert.ok(Buffer.byteLength(content.preview) < 16 * 1024);
     assert.deepEqual(content.warnings, []);
-    assert.match(content.text!, /^1\. Article 0\nhttps:\/\/example.test\/article\/0/);
   }
 });
 
@@ -82,9 +81,6 @@ test("live-style joined line wrappers preserve labels, strip confirmed preamble 
   assert.match(content.md, /See `value`, iterable, `Array`, External, and citeunknown†`opaque`\./);
   assert.match(content.md, /## Example\n/);
   assert.ok(content.md.includes(`\n\`\`\`\`\n${code.join("\n")}\n\`\`\`\`\n`));
-  assert.ok(content.text?.includes(code.join("\n")));
-  assert.ok(content.text?.includes(cite("unknown†`opaque`")));
-  assert.match(content.text!, /^Article\n/);
   assert.match(content.md, /Footer retained/);
   assert.doesNotMatch(content.md, /Skip to|L0:|L5:|https:\/\/example.org/);
   assert.match(content.warnings.join(" "), /Omitted 5 preamble lines.*unknown references/);
@@ -98,8 +94,6 @@ test("fetch leaves ambiguous wrappers, code, references and article selection un
     "    `ordinary inline span`", "    continuation", "    `", `Unknown ${cite("not-a-label")} and 【unknown】.`, "[Real link](https://example.test/real)"];
   const content = formatCodex("fetch", fetchResponse(lines), 10);
   assert.equal(content.md, lines.join("\n"));
-  assert.ok(content.text?.includes(`const literal = '${cite("2†fenced code")} L6: literal';`));
-  assert.match(content.text!, /Real link \(https:\/\/example.test\/real\)/);
   for (const title of ["Other title", "ArticleExtra"]) {
     const response = fetchResponse([cite("0†Skip to main content"), "# Article", "Body"], title);
     assert.match(formatCodex("fetch", response, 10).md, /^Skip to main content\n# Article/);

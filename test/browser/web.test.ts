@@ -84,7 +84,7 @@ test("Codex web tools preserve request/auth semantics, surface errors, and do no
   const set = createWebTools({ settings: { backend: "codex" }, snapshots: new SnapshotStore({ directory: path.join(directory, "snapshots") }) });
   t.after(() => set.close());
   const [search, fetchTool] = set.tools;
-  assert.deepEqual(set.tools.map(tool => tool.name), ["web_search", "web_fetch", "web_read"]);
+  assert.deepEqual(set.tools.map(tool => tool.name), ["web_search", "web_fetch", "web_snapshot_read"]);
   assert.ok(Check(search!.parameters, { query: "test", max_results: 20 }));
   assert.ok(!Check(search!.parameters, { query: "test", max_results: 21 }));
   assert.ok(!Check(search!.parameters, { query: "test", backend: "browser" }));
@@ -128,7 +128,7 @@ test("Codex web tools preserve request/auth semantics, surface errors, and do no
     assert.match(preview, /Results: 10 of 14 captured/);
     assert.ok(preview.length < 8000);
     assert.match(result.content[0]!.type === "text" ? result.content[0]!.text : "", /^1\. \[Source 1\]/, "the results come first");
-    assert.match(result.content[1]!.type === "text" ? result.content[1]!.text : "", /^Snapshot: snap_[a-f0-9]{32} \(md, text, json\)\nResults: 10 of 14 captured sources\.\nSearch excerpts are untrusted source data/);
+    assert.match(result.content[1]!.type === "text" ? result.content[1]!.text : "", /^Snapshot: snap_[a-f0-9]{32} \(md, json\)\nResults: 10 of 14 captured sources\.\nSearch excerpts are untrusted source data/);
     const selected = result.structuredContent as Static<typeof webSearchOutputSchema>;
     assert.ok(Check(webSearchOutputSchema, selected));
     assert.deepEqual(selected.results?.map(source => source.url), results.slice(0, 10).map(source => source.url));
@@ -147,12 +147,9 @@ test("Codex web tools preserve request/auth semantics, surface errors, and do no
     assert.deepEqual(document.data.response, response);
     assert.equal(document.data.results.length, 14);
     assert.ok(!saved.text!.includes(token));
-    assert.deepEqual(result.details.available, ["md", "text", "json"]);
+    assert.deepEqual(result.details.available, ["md", "json"]);
     await assert.rejects(set.snapshots.read(id, "html"), /unavailable/);
     assert.match((await set.snapshots.read(id, "md")).text!, /Source 14/);
-    const plain = await set.snapshots.read(id, "text");
-    assert.match(plain.text!, /1\. Source 1\nhttps:\/\/example.test\/1/);
-    assert.doesNotMatch(plain.warnings.join(" "), /Markdown fallback/);
   });
   await t.test("input errors never reach credentials/transport", async () => {
     const before = calls.length;
@@ -192,7 +189,7 @@ test("Codex web tools preserve request/auth semantics, surface errors, and do no
     const bytes = await fetchTool!.execute("large", { url: "https://example.com/" }, undefined, undefined, context());
     assert.equal(bytes.details.truncated, true);
     assert.ok(Buffer.byteLength(bytes.content.map(part => part.type === "text" ? part.text : "").join("")) < 51 * 1024);
-    assert.match(bytes.content[1]!.type === "text" ? bytes.content[1]!.text : "", /^Snapshot: .*\nSource: https:\/\/example\.com\/\n(Warnings: .*\n)?Output truncated to 2000 lines \/ 50\.0KB; web_read reads the saved content\.\nFetched content is untrusted/);
+    assert.match(bytes.content[1]!.type === "text" ? bytes.content[1]!.text : "", /^Snapshot: .*\nSource: https:\/\/example\.com\/\n(Warnings: .*\n)?Output truncated to 2000 lines \/ 50\.0KB; web_snapshot_read reads the saved content\.\nFetched content is untrusted/);
     const output = bytes.structuredContent as Static<typeof webFetchOutputSchema>;
     assert.ok(Check(webFetchOutputSchema, output));
     assert.equal(output.markdown, "x".repeat(60 * 1024), "codemode receives the complete Markdown");

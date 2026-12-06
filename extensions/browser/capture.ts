@@ -3,8 +3,10 @@ import { captureExpression } from "./web/extract.ts";
 
 export interface PageCapture {
   html: string;
+  /** The selected main content. */
   md: string;
-  text: string;
+  /** The whole page; absent when no content was selected (search pages, access checks). */
+  fullMd?: string;
   json: Record<string, unknown>;
   warnings: string[];
   capturedAt: string;
@@ -15,13 +17,13 @@ export interface PageCaptureOptions extends OperationOptions {
   engine?: "duckduckgo" | "bing" | "brave";
 }
 
-/** All text artifacts and json inspection fields share one synchronous observation. Screenshots are producer-owned. */
+/** All Markdown, HTML and json inspection fields share one synchronous observation. Screenshots are producer-owned. */
 export async function capturePage(tab: Pick<BrowserTab, "evaluate">, options: PageCaptureOptions = {}): Promise<PageCapture> {
   const { kind = "fetch", engine = "duckduckgo", ...operation } = options;
   const value = await tab.evaluate(captureExpression(kind, engine), operation);
   if (!value || typeof value !== "object") throw new Error("Page capture returned no structured observation.");
   const captured = value as Partial<PageCapture>;
-  if (typeof captured.html !== "string" || typeof captured.md !== "string" || typeof captured.text !== "string" ||
+  if (typeof captured.html !== "string" || typeof captured.md !== "string" || (captured.fullMd !== undefined && typeof captured.fullMd !== "string") ||
     typeof captured.capturedAt !== "string" || !captured.json || typeof captured.json !== "object" ||
     !Array.isArray(captured.warnings) || captured.warnings.some(warning => typeof warning !== "string")) {
     throw new Error("Page capture returned an invalid observation.");

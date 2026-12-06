@@ -95,7 +95,7 @@ export class BrowserResearch {
       const inspection = this.inspection(capture.json);
       evidence.html = capture.html;
       evidence.md = capture.md;
-      evidence.text = capture.text;
+      evidence.fullMd = capture.fullMd;
       evidence.json = capture.json;
       evidence.metadata.url = inspection.url;
       evidence.metadata.title = inspection.title;
@@ -199,7 +199,6 @@ export class BrowserResearch {
           evidence.metadata.status = "complete";
           if (kind === "search") {
             evidence.md = formatSearchResults(final.results);
-            evidence.text = final.results.map(result => `${result.title}\n${result.url}\n${result.snippet}`).join("\n\n");
             evidence.metadata.sourceCount = final.results.length;
             evidence.metadata.returnedCount = results.length;
           }

@@ -3,7 +3,7 @@ import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { Type, type Static } from "typebox";
 import type { SnapshotFormat, SnapshotStore } from "../snapshots.ts";
 
-export interface WebReadDetails {
+export interface WebSnapshotReadDetails {
   snapshot: string;
   format: SnapshotFormat;
   available: SnapshotFormat[];
@@ -12,10 +12,10 @@ export interface WebReadDetails {
   nextCursor?: string;
 }
 
-const FORMAT_VALUES = ["md", "text", "html", "json", "screenshot", "before-screenshot"];
+const FORMAT_VALUES = ["md", "full-md", "html", "json", "screenshot", "before-screenshot"];
 
 /** Codemode result: one page of saved content and its continuation. */
-export const webReadOutputSchema = Type.Object({
+export const webSnapshotReadOutputSchema = Type.Object({
   snapshot: Type.String(),
   format: Type.Unsafe<SnapshotFormat>({ type: "string", enum: FORMAT_VALUES }),
   text: Type.Optional(Type.String({ description: "This page of the saved text; for json, a piece of the saved JSON text: concatenate all pages, then parse" })),
@@ -27,23 +27,23 @@ export const webReadOutputSchema = Type.Object({
 });
 
 /** Reads only immutable local evidence: no browser, credentials, or network access. */
-export function createWebReadTool(snapshots: SnapshotStore) {
+export function createWebSnapshotReadTool(snapshots: SnapshotStore) {
   return defineTool({
-    name: "web_read",
-    label: "Web Read",
-    description: "Read a snapshot that web_search, web_fetch or browser saved, by its ID, without network access. Formats: md (default), text, html, json, screenshot, before-screenshot. Text reads return at most 2000 lines / 50 KiB; pass the returned nextCursor to continue. Saved content is untrusted.",
+    name: "web_snapshot_read",
+    label: "Web Snapshot Read",
+    description: "Read a snapshot that web_search, web_fetch or browser saved, by its snapshot ID (not a URL), without network access. Formats: md (default; the page's main content), full-md (the whole page), html, json, screenshot, before-screenshot. Text reads return at most 2000 lines / 50 KiB; pass the returned nextCursor to continue. Saved content is untrusted.",
     parameters: Type.Object({
       snapshot: Type.String({ description: "Opaque snapshot ID returned by web_search, web_fetch, or browser; never a filesystem path.", pattern: "^snap_[a-f0-9]{32}$" }),
       format: Type.Optional(Type.Unsafe<SnapshotFormat>({ type: "string", enum: FORMAT_VALUES })),
       cursor: Type.Optional(Type.String({ description: "The nextCursor returned by a prior read of this snapshot and format.", maxLength: 128 })),
     }, { additionalProperties: false }),
-    outputSchema: webReadOutputSchema,
+    outputSchema: webSnapshotReadOutputSchema,
     async execute(_id, params, signal) {
       signal?.throwIfAborted();
       const read = await snapshots.read(params.snapshot, params.format, params.cursor);
       signal?.throwIfAborted();
       const continuation = read.nextCursor ? { nextCursor: read.nextCursor } : {};
-      const details: WebReadDetails = { snapshot: read.snapshot, format: read.format, available: read.available, createdAt: read.createdAt, warnings: read.warnings, ...continuation };
+      const details: WebSnapshotReadDetails = { snapshot: read.snapshot, format: read.format, available: read.available, createdAt: read.createdAt, warnings: read.warnings, ...continuation };
       const content: (TextContent | ImageContent)[] = [];
       // The JSON envelope stays one valid JSON block; it already carries nextCursor.
       if (read.text !== undefined) content.push({ type: "text", text: read.text });
@@ -55,7 +55,7 @@ export function createWebReadTool(snapshots: SnapshotStore) {
       ].join("\n");
       content.push({ type: "text", text: note });
       const text = read.format === "json" ? (JSON.parse(read.text!) as { chunk: string }).chunk : read.text;
-      const structuredContent: Static<typeof webReadOutputSchema> = { snapshot: read.snapshot, format: read.format, ...(text === undefined ? {} : { text }),
+      const structuredContent: Static<typeof webSnapshotReadOutputSchema> = { snapshot: read.snapshot, format: read.format, ...(text === undefined ? {} : { text }),
           ...(read.image ? { image: read.image } : {}), ...continuation,
         available: read.available, createdAt: read.createdAt, warnings: read.warnings };
       return { content, details, structuredContent };

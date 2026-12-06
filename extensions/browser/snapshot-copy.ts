@@ -1,10 +1,10 @@
 import { constants } from "node:fs";
 import { mkdir, open, opendir, rm, rmdir } from "node:fs/promises";
 import path from "node:path";
-import { privateDirectory } from "./snapshots.ts";
+import { privateDirectory, SNAPSHOT_FILES } from "./snapshots.ts";
 
 const SNAPSHOT_ID = /^snap_[a-f0-9]{32}$/;
-const ARTIFACTS = new Set(["manifest.json", "content.md", "content.txt", "content.html", "content.json", "screenshot.png", "before-screenshot.png"]);
+const ARTIFACTS = new Set(["manifest.json", ...Object.values(SNAPSHOT_FILES)]);
 const MAX_BYTES = 256 * 1024 * 1024;
 const MAX_FILE_BYTES = 4 * 1024 * 1024 + 16 * 1024;
 
