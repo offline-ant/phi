@@ -89,8 +89,7 @@ node /absolute/path/to/agents/search.ts 'migration plan' --all
 `--all` searches every folder; without a query it lists sessions. A custom Pi
 archive needs `--session-dir /absolute/path`. The JSON lists `path`, `id`,
 `name`, `cwd` and `modified`, newest first. If several results fit, ask which
-one the user wants from those fields. Do not guess or quote private transcript
-text.
+one the user wants from those fields. Do not guess.
 
 ### Reopen on request
 

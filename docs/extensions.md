@@ -9,7 +9,7 @@ option needs an hc terminal and phi's orchestration. Tests:
 |---|---|---|
 | `ask` | `ask` | One TUI form for the model's questions |
 | `safety` | `bash`, `edit`, `write` | 900 s default bash timeout, post-write lints, `/exec-lints` command lints |
-| `session` | `prompt_history`, `self_compact` | `/tools`, the prompt after an unrecovered error |
+| `session` | `self_compact` | `/tools`, the `memory` prompt section, the prompt after an unrecovered error |
 | `ui` | | `#` snippets, plain working text, `/cwd`, `/vim`, `/copy-quote` |
 | `git` | | `/git-commit`, `/worktree` |
 | `context` | | `AGENTS.d/` auto-loading, `/init-agents-md` |
@@ -104,9 +104,9 @@ Codemode scripts may call `ask`.
   before a prompt when it changed. Tools Pi activates itself in between (MCP's
   `codemode` or `tool_search`, tools `tool_search` loads) stay active; selected
   tools that register later become active.
-- `prompt_history({idx?})` returns the exact text of one user prompt on the
-  current branch, compacted ones included; `idx` counts like Python (0 first,
-  -1 current).
+- The `memory` system-prompt section gives the path of the session's JSONL log
+  and says its folder also contains earlier sessions, so the agent can search
+  them. No section without a session file or under `PI_REMOTE`.
 - `self_compact({note})`, called alone in its batch at a clean checkpoint, ends
   the run, runs Pi's native compaction (each summary capped at 3,000 words) and
   delivers the note verbatim as the next message, which continues the work. It
