@@ -7,6 +7,7 @@ import type { TSchemaOptions } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import bashExtension from "../../../extensions/safety/bash.ts";
 import type { bashToolDefinition } from "../../../lib/bash-tool.ts";
+import lints, { type FileLinter } from "../../../extensions/safety/lints.ts";
 
 type BashTool = ReturnType<typeof bashToolDefinition>;
 type ToolContext = Parameters<BashTool["execute"]>[4];
@@ -15,9 +16,9 @@ function text(result: { content: Array<{ type: string; text?: string }> }): stri
   return result.content.filter((item) => item.type === "text").map((item) => item.text).join("\n");
 }
 
-function extension(): BashTool[] {
+function extension(lint: FileLinter = () => []): BashTool[] {
   const tools: BashTool[] = [];
-  bashExtension({ registerTool: (tool: BashTool) => tools.push(tool) } as unknown as ExtensionAPI);
+  bashExtension({ registerTool: (tool: BashTool) => tools.push(tool) } as unknown as ExtensionAPI, lint);
   return tools;
 }
 
@@ -108,4 +109,65 @@ test("local streaming, failure status, native timeout and cancellation stay inta
     if (output.includes("started")) controller.abort();
   }, ctx), /started\n+Command aborted/);
   assert.ok(updates.some((output) => output.includes("started")));
+});
+
+test("bash lints changed literal files, preserves stdout and the command's exit status", async (t) => {
+  const fixture = workspace(t);
+  const checked: string[] = [];
+  const [tool] = extension((absolutePath, filePath) => {
+    checked.push(absolutePath);
+    return [{ source: "python-ty", filePath, summary: "Type error", diagnostics: ["diagnostic"] }];
+  });
+  const sub = join(fixture.root, "sub");
+  mkdirSync(sub);
+  const old = join(sub, "old.py");
+  const unchanged = join(sub, "unchanged.py");
+  const created = join(fixture.root, "new file.py");
+  writeFileSync(old, "x = 1\n");
+  writeFileSync(unchanged, "x = 0\n");
+  const command = `cd sub && sed -i 's/1/2/' old.py && cat unchanged.py >/dev/null
+cat > '${created}' <<'PY'
+x = "text"
+PY
+printf stdout; exit 7`;
+  const result = await tool.execute("changed", { command }, undefined, undefined, fixture.context());
+  assert.deepEqual(checked.sort(), [created, old].sort());
+  assert.equal(result.isError, true);
+  assert.match(text(result), /Command exited with code 7/);
+  assert.match(text(result), /AUTOMATED TOOL WARNING/);
+  const structured = result.structuredContent as { output: string; exit_code: number; lintWarnings: { filePath: string }[] };
+  assert.equal(structured.output, "stdout");
+  assert.equal(structured.exit_code, 7);
+  assert.deepEqual(structured.lintWarnings.map((warning) => warning.filePath).sort(), [created, old].sort());
+
+  checked.length = 0;
+  const read = await tool.execute("unchanged", { command: "cd sub && cat old.py" }, undefined, undefined, fixture.context());
+  assert.deepEqual(checked, []);
+  assert.equal(text(read), "x = 2\n");
+  assert.deepEqual(read.structuredContent, { output: "x = 2\n", truncated: false, exit_code: 0, wall_time_seconds: (read.structuredContent as { wall_time_seconds: number }).wall_time_seconds });
+});
+
+test("bash sends inline Python writes and extensionless shell scripts to the shared linters", async (t) => {
+  const fixture = workspace(t);
+  const lint = lints({ on: () => undefined, registerTool: () => undefined } as unknown as ExtensionAPI);
+  const [tool] = extension(lint);
+  const python = join(fixture.root, "typed.py");
+  const script = join(fixture.root, "install");
+  const command = `python3 - <<'PY'
+from pathlib import Path
+Path(${JSON.stringify(python)}).write_text('value: int = "text"\\n')
+PY
+cat > '${script}' <<'SH'
+#!/bin/sh
+echo $1
+SH
+printf done`;
+  const result = await tool.execute("linters", { command }, undefined, undefined, fixture.context());
+  const structured = result.structuredContent as { output: string; lintWarnings: { source: string; filePath: string }[] };
+  assert.equal(structured.output, "done");
+  assert.deepEqual(structured.lintWarnings.map(({ source, filePath }) => [source, filePath]).sort(), [
+    ["python-ty", python], ["shellcheck", script],
+  ]);
+  assert.match(text(result), /\[python-ty\]/);
+  assert.match(text(result), /\[shellcheck\]/);
 });

@@ -7,8 +7,7 @@
  * - Shell:  runs shellcheck on scripts with bash/sh shebangs
  * - Rust:   warns about String::from_utf8_lossy without explicit justification in .rs files
  *
- * Warnings are attached to successful write/edit tool results so they stay in
- * tool-output semantics instead of becoming follow-up user prompts.
+ * The same file checks serve edit, write and bash. Warnings stay in tool results.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
@@ -21,20 +20,21 @@ import { Container, Spacer, Text, type Component } from "@earendil-works/pi-tui"
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { execSync, spawnSync } from "node:child_process";
-import { remoteSpec } from "../../lib/remote.ts";
+import { Type, type Static } from "typebox";
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-type LintSource = "python-ty" | "shellcheck" | "rust-style-checker";
+export const lintWarningSchema = Type.Object({
+  source: Type.Union([Type.Literal("python-ty"), Type.Literal("shellcheck"), Type.Literal("rust-style-checker")]),
+  filePath: Type.String(),
+  summary: Type.String(),
+  diagnostics: Type.Array(Type.String()),
+});
 
-interface LintWarning {
-  source: LintSource;
-  filePath: string;
-  summary: string;
-  diagnostics: string[];
-}
+export type LintWarning = Static<typeof lintWarningSchema>;
+export type FileLinter = (absolutePath: string, filePath: string) => LintWarning[];
 
 interface LintAwareDetails {
   lintWarnings?: LintWarning[];
@@ -51,7 +51,6 @@ interface WarningTheme {
 }
 
 const PEP723_RE = /^# \/\/\/ script$/m;
-const EDIT_GUIDELINE = "Edit files with edit/write, not bash; only those are linted.";
 
 const SHEBANG_PATTERNS = [
   /^#!.*\/bash\s*$/,
@@ -80,7 +79,12 @@ function readFileText(filePath: string): string | undefined {
   }
 }
 
-function isShellScript(text: string): boolean {
+/** Python and Rust are selected by filename; shell scripts by their shebang. */
+export function hasPathLint(filePath: string): boolean {
+  return filePath.endsWith(".py") || filePath.endsWith(".rs");
+}
+
+export function isShellScript(text: string): boolean {
   const firstLine = text.split("\n")[0] || "";
   return SHEBANG_PATTERNS.some((pattern) => pattern.test(firstLine));
 }
@@ -104,20 +108,13 @@ function getLintWarnings(details: unknown): LintWarning[] {
   return Array.isArray(warnings) ? warnings : [];
 }
 
-function formatToolWarningMessage(toolName: string, filePath: string, warnings: LintWarning[]): string {
+/** The same model-facing diagnostics for every file tool and for calls inside scripts. */
+export function formatLintWarnings(warnings: LintWarning[]): string {
   const sections = warnings.map((warning) => {
     const diagnostics = warning.diagnostics.map((line) => `  ${line}`).join("\n");
     return `[${warning.source}] ${warning.summary}\n${diagnostics}`;
   });
-
-  return [
-    `AUTOMATED TOOL WARNING for ${filePath}`,
-    `This is automated tool feedback attached to the successful ${toolName} result, not a user request.`,
-    "Resolve the issues below in your next step, then continue with the task.",
-    "Do not stop just to acknowledge this warning.",
-    "",
-    ...sections,
-  ].join("\n");
+  return ["AUTOMATED TOOL WARNING (file lints)", ...sections].join("\n\n");
 }
 
 function formatToolWarningDisplay(warnings: LintWarning[], theme: WarningTheme): string {
@@ -295,13 +292,11 @@ function collectLintWarnings(
 // Entry point
 // ---------------------------------------------------------------------------
 
-export default function (pi: ExtensionAPI) {
-  // Local linters cannot see files on a PI_REMOTE target; its edit and write tools run over SSH
-  // (orchestration/remote.ts).
-  if (remoteSpec()) return;
+export default function lints(pi: ExtensionAPI): FileLinter {
   const hasTy = commandExists("ty");
   const hasShellcheck = commandExists("shellcheck");
   const cwd = process.cwd();
+  const lint: FileLinter = (absolutePath, filePath) => collectLintWarnings(hasTy, hasShellcheck, absolutePath, filePath);
 
   if (!hasTy) {
     pi.on("session_start", async (_event, ctx) => {
@@ -314,7 +309,6 @@ export default function (pi: ExtensionAPI) {
   const editTool = createEditToolDefinition(cwd);
   pi.registerTool({
     ...editTool,
-    promptGuidelines: [...(editTool.promptGuidelines ?? []), EDIT_GUIDELINE],
     async execute(toolCallId, params, signal, onUpdate, ctx) {
       return createEditToolDefinition(ctx.cwd).execute(toolCallId, params, signal, onUpdate, ctx);
     },
@@ -368,40 +362,47 @@ export default function (pi: ExtensionAPI) {
     },
   });
 
-  pi.on("tool_result", async (event, ctx) => {
-    if (event.isError) return;
+  // A script may return only bash's stdout, dropping its structured lint warnings.
+  // Deliver those diagnostics on the enclosing tool result as well, in either interface.
+  const nested = new Map<string, LintWarning[]>();
+  function queue(parent: string | undefined, warnings: LintWarning[]): void {
+    if (parent === undefined || warnings.length === 0) return;
+    const pending = nested.get(parent);
+    if (pending) pending.push(...warnings);
+    else nested.set(parent, [...warnings]);
+  }
+  pi.on("tool_execution_end", (event) => { nested.delete(event.toolCallId); });
+  pi.on("agent_end", () => { nested.clear(); });
 
-    let filePath: string | undefined;
-    let toolName: "write" | "edit";
-
-    if (isWriteToolResult(event)) {
-      filePath = typeof event.input.path === "string" ? event.input.path : undefined;
-      toolName = "write";
-    } else if (isEditToolResult(event)) {
-      filePath = typeof event.input.path === "string" ? event.input.path : undefined;
-      toolName = "edit";
-    } else {
+  pi.on("tool_result", (event, ctx) => {
+    if (event.toolName === "bash") {
+      queue(event.parentToolCallId, getLintWarnings(event.details));
       return;
     }
-
+    const pending = nested.get(event.toolCallId);
+    if (pending) {
+      nested.delete(event.toolCallId);
+      queue(event.parentToolCallId, pending);
+      return {
+        content: [...event.content, { type: "text", text: formatLintWarnings(pending) }],
+        structuredContent: event.structuredContent,
+      };
+    }
+    if (event.isError || (!isWriteToolResult(event) && !isEditToolResult(event))) return;
+    const filePath = typeof event.input.path === "string" ? event.input.path : undefined;
     if (!filePath) return;
 
     const absolutePath = resolveFilePath(filePath, ctx.cwd);
     if (!fs.existsSync(absolutePath)) return;
 
-    const warnings = collectLintWarnings(hasTy, hasShellcheck, absolutePath, filePath);
+    const warnings = lint(absolutePath, filePath);
     if (warnings.length === 0) return;
 
     return {
-      content: [
-        ...event.content,
-        {
-          type: "text",
-          text: formatToolWarningMessage(toolName, filePath, warnings),
-        },
-      ],
+      content: [...event.content, { type: "text", text: formatLintWarnings(warnings) }],
       details: mergeLintWarnings(event.details, warnings),
-      isError: false,
     };
   });
+
+  return lint;
 }

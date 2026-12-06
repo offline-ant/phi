@@ -36,10 +36,10 @@ function workspace(t: TestContext, python: string): string {
   return dir;
 }
 
-async function lint(dir: string, name: string, text: string): Promise<ToolResult> {
+async function lint(dir: string, name: string, text: string, toolName = "write"): Promise<ToolResult> {
   const path = join(dir, name);
   writeFileSync(path, text);
-  return extension().toolResult({ toolName: "write", input: { path }, content: [], details: undefined, isError: false }, { cwd: dir });
+  return extension().toolResult({ toolName, input: { path }, content: [], details: undefined, isError: false }, { cwd: dir });
 }
 
 const SCRIPT = `# /// script
@@ -79,8 +79,12 @@ test("other ty errors carry no import hint", async (t) => {
   assert.doesNotMatch(warning!.diagnostics.join("\n"), /ty\.toml/);
 });
 
-test("the edit tool steers file changes away from bash", () => {
-  const guidelines = extension().tools.get("edit")?.promptGuidelines ?? [];
-  assert.ok(guidelines.includes("Edit files with edit/write, not bash; only those are linted."));
-  assert.ok(guidelines.length > 1);
+test("edit and write both retain file lint feedback", async (t) => {
+  const dir = workspace(t, "");
+  for (const toolName of ["edit", "write"]) {
+    assert.ok(extension().tools.has(toolName));
+    const warning = (await lint(dir, "example.rs", 'String::from_utf8_lossy(bytes);\n', toolName))?.details?.lintWarnings?.[0];
+    assert.equal(warning?.source, "rust-style-checker");
+    assert.match(warning!.diagnostics.join("\n"), /Prefer String::from_utf8/);
+  }
 });

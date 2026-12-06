@@ -8,7 +8,7 @@ option needs an hc terminal and phi's orchestration. Tests:
 | Area | Tools | Commands and behaviour |
 |---|---|---|
 | `ask` | `ask` | One TUI form for the model's questions |
-| `safety` | `bash`, `edit`, `write` | 900 s default bash timeout, post-write lints, `/exec-lints` command lints |
+| `safety` | `bash`, `edit`, `write` | 900 s default bash timeout, changed-file lints, `/exec-lints` command lints |
 | `session` | `self_compact` | `/tools`, the `memory` prompt section, the prompt after an unrecovered error |
 | `ui` | | `#` snippets, plain working text, `/cwd`, `/vim`, `/copy-quote` |
 | `git` | | `/git-commit`, `/worktree` |
@@ -68,28 +68,36 @@ Codemode scripts may call `ask`.
 - `bash` is Pi's own tool whose omitted `timeout` is 900 seconds; explicit
   values keep Pi's validation. Shell settings, cwd, streaming, cancellation and
   results stay native.
-- `edit` and `write` show post-write warnings: `ty` for Python (a PEP 723
-  script is checked in the environment `uv` selects for it; unresolved imports
-  explain how to expose them), `shellcheck` for shell scripts. The `edit`
-  guideline steers file changes away from bash.
+- `bash`, `edit` and `write` use the same file lints: `ty` for Python (a
+  PEP 723 script is checked in the environment `uv` selects for it; unresolved
+  imports explain how to expose them), `shellcheck` for scripts with a Bash/sh
+  shebang, and a Rust check for unjustified `String::from_utf8_lossy`.
+  Bash scans its command for literal paths, including quoted paths and
+  heredoc contents, resolving relative paths from the working directory and
+  literal `cd` destinations. It compares named files before and after
+  completed commands (also nonzero exits): content hashes up to 1 MiB per
+  lintable file, metadata above that limit. New files are checked too.
+  Variables, globs and constructed paths are not resolved; this is
+  best-effort feedback for named files, not proof of all writes.
+- Warnings are attached to the tool result, not a user message or a command
+  failure. Bash's structured result adds optional `lintWarnings` without
+  changing its stdout. When a script calls bash, the enclosing tool result
+  also reports these warnings even if the script returns only stdout.
 - `/exec-lints` toggles command lints on `bash`, `panel_start` and
   `panel_send`:
   - git and pipe-tail guards;
   - the first standalone local `grep` is blocked once in favor of `rg`;
   - a local `sleep` of 6 seconds or more, or any `sleep` in a shell loop, is
     blocked in favor of the `wait` tool (not in `panel_start`);
-  - the first command per chat that rewrites a file with inline Python,
-    `sed -i`, `perl -i` or a `cat`/`tee` heredoc is blocked with a reminder to
-    use `edit` or `write`; later ones pass;
   - `pi` launches with `--no-session`, `-p` or `--print` are always blocked,
     pointing to `do`, or to `ask` when spawning failed.
 
-  Commands of 120 characters or more skip every lint except the git guards, the
-  Pi launch guard and the rewrite reminder. This is command inspection, not a
-  security boundary.
+  Commands of 120 characters or more skip every command lint except the git
+  and Pi launch guards. This is command inspection, not a security boundary;
+  file lints apply independently of command length.
 - Under `PI_REMOTE` ([remote execution](orchestration.md#remote-execution-over-ssh-pi_remote))
   `bash`, `edit` and `write` run over SSH with the same 900-second default and
-  no post-write lints: local linters cannot see the remote files. Command lints
+  no changed-file lints: local linters cannot see the remote files. Command lints
   still apply.
 
 ## session

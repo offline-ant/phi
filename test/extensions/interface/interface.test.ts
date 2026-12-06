@@ -13,6 +13,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import interfaceArea, { PREAMBLE } from "../../../extensions/interface/index.ts";
+import safety from "../../../extensions/safety/index.ts";
 import { recordedInterface } from "../../../lib/interface.ts";
 
 const SELECTION = ["read", "bash", "edit", "write", "do", "finish", "dev-search", "codemode"];
@@ -59,7 +60,7 @@ async function fixture(t: TestContext, steps: AssistantMessage[], options: { fla
     extensionFlagValues: new Map(options.flag === undefined ? [] : [["interface", options.flag]]),
     resourceLoaderOptions: {
       noExtensions: true, noSkills: true, noContextFiles: true, noPromptTemplates: true, noThemes: true,
-      extensionFactories: [tools, createCodemodeExtension(), interfaceArea],
+      extensionFactories: [tools, safety, createCodemodeExtension(), interfaceArea],
     },
   });
   const sessionManager = options.sessionFile
@@ -139,3 +140,30 @@ test("--interface full records full; a resume without the flag keeps it", async 
   assert.equal(recordedInterface(resumed.session.sessionManager.getBranch()), "full");
   assert.ok(!declared(resumed.requests[0]!).has("code"));
 });
+
+for (const [mode, name] of [["minimal", "code"], ["full", "codemode"]] as const) {
+  test(`${name} reports nested bash lint warnings even when the script returns only stdout`, async (t) => {
+    const command = (file: string) => `printf '%s\\n' 'String::from_utf8_lossy(bytes);' > ${file}; printf raw`;
+    const script = `const results = await Promise.all([
+      tools.bash({command: ${JSON.stringify(command("first.rs"))}}),
+      tools.bash({command: ${JSON.stringify(command("second.rs"))}})
+    ]);
+    for (const r of results) {
+      if (r.output !== "raw" || r.lintWarnings?.length !== 1) throw new Error("wrong bash result");
+    }
+    return results.map(r => r.output).join(" ");`;
+    const { session, requests } = await fixture(t, [
+      fauxAssistantMessage(fauxToolCall(name, { code: script }, { id: "lint-call" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage("saw the warnings"),
+    ], { flag: mode });
+    await session.prompt("write files");
+    const result = requests[1]!.messages.find((message) => message.role === "toolResult");
+    assert.ok(result?.role === "toolResult");
+    assert.equal(result.isError, false);
+    const output = result.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
+    assert.match(output, /raw raw/);
+    assert.match(output, /AUTOMATED TOOL WARNING/);
+    assert.match(output, /rust-style-checker.*first\.rs/);
+    assert.match(output, /rust-style-checker.*second\.rs/);
+  });
+}
