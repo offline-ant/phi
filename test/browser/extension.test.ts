@@ -226,9 +226,9 @@ test("snapshot copying excludes pending state and rejects links, active locks, a
   await assert.rejects(stat(lock), { code: "ENOENT" }, "failed copies release their own source lock");
 });
 
-/** A later client sees the tabs Pi sessions left behind; disconnected sessions' tabs close. */
-async function remainingTabs(root: string, browser: "chromium" | "firefox") {
-  const check = new BrowserClient({ source: { browser, profileDir: path.join(root, "browser", "profiles", browser), headless: true }, session: "check" });
+/** A later connection with the same session ID can inspect any tabs it left behind. */
+async function remainingTabs(root: string, browser: "chromium" | "firefox", session: string) {
+  const check = new BrowserClient({ source: { browser, profileDir: path.join(root, "browser", "profiles", browser), headless: true }, session });
   try { return await check.list(); } finally { await check.close(); }
 }
 
@@ -308,12 +308,12 @@ test("/browser selects the browser shared by browser and web tools; each browser
   }
   await host.close();
   for (const browser of ["firefox", "chromium"] as const) {
-    await waitFor(async () => (await remainingTabs(root, browser)).length === 0, 10_000, `${browser} tabs to close after shutdown`);
+    await waitFor(async () => (await remainingTabs(root, browser, host.session.sessionId)).length === 0, 10_000, `${browser} tabs to close after shutdown`);
   }
 });
 
 for (const browser of ["chromium", "firefox"] as const) {
-  test(`${browser}: two Pi sessions share one browser and its tabs; evidence and attention stay per session`, { timeout: 120_000 }, async t => {
+  test(`${browser}: a Pi fork shares the profile and copied evidence, not live tabs or attention`, { timeout: 120_000 }, async t => {
     const { root, brokers } = await environment(t, { PI_WEB_BACKEND: "browser", PI_BROWSER: browser });
     let solved = false;
     let attentionNavigations = 0;
@@ -340,25 +340,33 @@ for (const browser of ["chromium", "firefox"] as const) {
       solved = true;
       await delay(200);
       return true;
-    });
-    const second = await sdk(root);
-    t.after(() => Promise.all([first.close(), second.close()]));
+    }, { sessionManager: SessionManager.create(root, path.join(root, "sessions")) });
+    t.after(() => first.close());
     const firstManual = await first.run("browser", { url: origin, eval: "document.cookie = 'owner=first;path=/'; document.title = 'Manual edit'; document.title" });
     const name = firstManual.details.tab as string;
     assert.equal(firstManual.details.browser, browser);
+    const previousSessionFile = first.session.sessionFile!;
+    const second = await sdk(root, undefined, { sessionManager: SessionManager.forkFrom(previousSessionFile, root, path.join(root, "sessions")),
+      sessionStartEvent: { type: "session_start", reason: "fork", previousSessionFile } });
+    t.after(() => second.close());
     const secondManual = await second.run("browser", { url: origin, eval: "document.cookie" });
     assert.equal(secondManual.details.eval_result, "owner=first", "sessions share one stable profile");
     assert.equal(secondManual.details.tab, `${name}-2`, "a new session gets its own automatically named tab");
     assert.equal((await brokerPids(brokers)).length, 1, "both sessions use one broker and browser");
     const listed = await second.run("browser", { list: true });
-    assert.match(listed.content[0]?.type === "text" ? listed.content[0].text : "", new RegExp(`^${name.replaceAll(".", "\\.").replace("+", "\\+")}\t[^\t]+\tManual edit\tlast used by ${first.session.sessionId} at `, "m"));
-    assert.equal((await second.run("browser", { tab: name, eval: "document.title" })).details.eval_result, "Manual edit");
-    assert.match(JSON.stringify((await first.run("browser", { eval: "document.title" })).content), new RegExp(`Warning: Tab .* was used by session ${second.session.sessionId}`));
+    assert.match(JSON.stringify(listed.content), /Local article/);
+    assert.doesNotMatch(JSON.stringify(listed.content), /Manual edit/);
+    const forkBrowser = second.definitions.find(tool => tool.name === "browser")!;
+    await assert.rejects(forkBrowser.execute("inherited", { tab: name, eval: "document.title" }, undefined, undefined,
+      second.session.extensionRunner.createToolContext("inherited", undefined)), /belongs to another Pi session/);
+    assert.equal((await first.run("browser", { eval: "document.title" })).details.eval_result, "Manual edit");
     assert(!JSON.stringify(firstManual.content).includes(root));
     const manualEvidence = await first.snapshots.info(snapshotId(firstManual));
     const otherEvidence = await second.snapshots.info(snapshotId(secondManual));
     assert.notEqual(path.dirname(manualEvidence.paths.html!), path.dirname(otherEvidence.paths.html!));
-    await assert.rejects(second.snapshots.info(snapshotId(firstManual)), /expired|not present/, "evidence stays per session");
+    const copied = await second.snapshots.info(snapshotId(firstManual));
+    assert.notEqual(copied.paths.html, manualEvidence.paths.html);
+    assert.match(JSON.stringify((await second.run("web_snapshot_read", { snapshot: firstManual.details.snapshot })).content), /Readable local fixture content/);
     const html = await first.run("web_snapshot_read", { snapshot: firstManual.details.snapshot, format: "html" });
     assert.match(JSON.stringify(html.content), /Manual edit/);
     for (const format of ["screenshot", "before-screenshot"]) {
@@ -379,7 +387,9 @@ for (const browser of ["chromium", "firefox"] as const) {
     assert.equal(attentionNavigations, 2, "a no-UI retry also resumes its retained page");
     assert.equal((await first.run("browser", { tab: name, eval: "document.title" })).details.eval_result, "Manual edit", "research never navigates browser-tool tabs");
     await Promise.all([first.close(), second.close()]);
-    await waitFor(async () => (await remainingTabs(root, browser)).length === 0, 10_000, "tabs to close after both sessions shut down");
+    for (const session of [first.session.sessionId, second.session.sessionId]) {
+      await waitFor(async () => (await remainingTabs(root, browser, session)).length === 0, 10_000, "tabs to close after both sessions shut down");
+    }
     assert.match(await readFile(manualEvidence.paths.html!, "utf8"), /Manual edit/);
     assert.equal((await first.snapshots.read(snapshotId(firstManual), "screenshot")).image?.mimeType, "image/png", "shutdown preserves evidence");
   });

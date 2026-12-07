@@ -119,7 +119,8 @@ open it in a new hc terminal as this terminal's sibling: it gets this terminal's
 hc parent, not this terminal, and its `herdr.space` label, so the Herdr app shows
 it as an agent of its own in a new tab of the same space. `ask`'s "Discuss in a fork" emits
 `phi:fork` (`lib/events.ts`); orchestration answers it the same way. A fork gets a
-system prompt section saying it is an independent fork.
+system prompt section saying it is an independent fork. It copies saved
+[browser evidence](browser.md#saved-evidence), not live tabs.
 
 ## Remote execution over SSH (PI_REMOTE)
 

@@ -86,12 +86,12 @@ export function createBrowserTool(options: BrowserToolOptions) {
   const snapshots = options.snapshots ?? new SnapshotStore();
   const tool = defineTool({
     name: "browser", label: "Browser",
-    description: "Use a named tab of the browser shared by all Pi sessions: navigate with url, run JavaScript with eval (Promises are awaited), or list all tabs with list:true. Without tab, the call uses this session's last tab; a new tab name with url opens that tab. Returns the eval result as JSON, then the tab, URL and a snapshot ID that web_snapshot_read reads (md, full-md, html, json, screenshot, before-screenshot). Calls on one tab run in order; different tabs run in parallel.",
+    description: "Use a named tab in the shared browser: navigate with url, run JavaScript with eval (Promises are awaited), or list this session’s tabs and tabs opened outside Pi with list:true. Other Pi sessions’ tabs cannot be used. Without tab, the call uses this session’s last tab; an unused tab name with url opens that tab. Returns the eval result as JSON, then the tab, URL and a snapshot ID that web_snapshot_read reads (md, full-md, html, json, screenshot, before-screenshot). Calls on one tab run in order; different tabs run in parallel.",
     parameters: Type.Object({
       tab: Type.Optional(Type.String({ description: "Tab name. Omit for this session's last tab." })),
       url: Type.Optional(Type.String({ description: "HTTP(S) URL to navigate to before capture/eval. Omit to keep the current page." })),
       eval: Type.Optional(Type.String({ description: "JavaScript expression evaluated once; returned Promises are awaited." })),
-      list: Type.Optional(Type.Boolean({ description: "List all tabs instead of using one." })),
+      list: Type.Optional(Type.Boolean({ description: "List this session’s tabs and tabs opened outside Pi instead of using one." })),
     }, { additionalProperties: false }),
     outputSchema: browserOutputSchema,
     async execute(_id, params, signal): Promise<AgentToolResult<BrowserResultDetails | BrowserListDetails>> {

@@ -113,7 +113,7 @@ A mismatch (including an unversioned peer) refuses the connection without
 starting a second broker or closing the shared browser. Close the sessions
 using the browser and let the broker exit, or have the operator stop it; reload
 sessions that use old code, then retry. Increment `BROKER_PROTOCOL_VERSION` for
-incompatible broker request or response changes.
+incompatible broker request, response or behavior changes.
 
 **Every tab has a name.** Automatic names are the host (with port) without a
 leading `www.`, plus `+` and the length of everything after `host/`:
@@ -122,14 +122,20 @@ leading `www.`, plus `+` and the length of everything after `host/`:
 fixed when the tab is first seen. Tabs opened by people or pages are discovered,
 named, listed, and usable, but **never closed automatically**.
 
+Each Pi-opened tab belongs to the Pi session that opened it. Other sessions
+cannot list or use it, even when they know its name or ID. Tab names are unique
+across the browser; a name held by another session is an error, even with a URL.
+Forks start without live tabs but retain copied snapshots and share the profile,
+cookies and logins. Tabs opened outside the broker remain accessible to all sessions.
+
 The broker keeps each connected session's **10 most recently used tabs**; the most
 recent is that session's default tab. `web_search` tabs are **transient**: they
 take no slot in that list, never become the default, and close once the search's
 snapshot is saved, unless a session's recent list holds them. Each session also
 keeps its 10 most recent transient tabs. At every request and disconnect the
-broker closes Pi-opened tabs that no connected session keeps. There is no ownership:
-any session can list and use any tab. Using a tab another session used since your
-last use returns a warning. Each `browser`, `web_search`, or `web_fetch` call holds
+broker closes Pi-opened tabs that no connected session keeps. For tabs opened
+outside the broker, using a tab another session used since your last use returns
+a warning. Each `browser`, `web_search`, or `web_fetch` call holds
 its tab exclusively from resolving it to its final capture (research releases it
 while waiting for human intervention), so calls on one tab,
 from any session, run one after another; a cancelled waiting call releases nothing,
@@ -244,8 +250,8 @@ untrusted-content notice. Codemode scripts receive `structuredContent`:
   with `url` opens a new tab with that name; an unknown `tab` without `url` is an
   error. Without a usable last tab, `url` opens an automatically named tab and
   says so when the previous one vanished; without `url` it is an error. Omit `url`
-  to preserve the page. `list: true` returns one tab per line, tab-separated: name,
-  URL, title, then `default` for this session's default tab, the last-using session
+  to preserve the page. `list: true` lists this session's tabs and tabs opened outside
+  the broker, one tab per line, tab-separated: name, URL, title, then `default` for this session's default tab, the last-using session
   and time, and a note for tabs Pi did not open; no tabs give empty text. With
   `eval`, the first block is the JSON eval result or `Evaluation error: …`, capped at
   **4 KiB / 60 lines**, with larger captured results in snapshot JSON. A receipt
@@ -470,8 +476,8 @@ never base64 text dumps. Model-facing receipts expose IDs, not host paths;
 `SnapshotStore.info(id).paths` is for trusted host use only.
 
 Pi shares `browser/<pi-session-id>/snapshots/` under its agent directory between
-the browser tool and search/fetch. Reload/resume retain evidence; normal forks copy
-it within bounds, preserving IDs/cursors. New sessions start empty. Browser
+the browser tool and search/fetch. Reload/resume retain evidence; Pi forks and [`/fork-here`](orchestration.md#forks)
+copy it within bounds, preserving IDs/cursors. New sessions start empty. Browser
 profiles are not per session: Pi's stable profiles live in
 `<agentDir>/browser/profiles/{chromium,firefox}` and preserve cookies on normal
 close; `firefox-default-profile` and remotes use their own profiles.

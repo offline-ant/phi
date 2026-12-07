@@ -1,7 +1,8 @@
 // fork-here: an independent copy of this conversation in a new hc terminal, a sibling of this one, with
 // the same model, thinking and active tools. It outlives this Pi; the parent is never changed.
 import * as path from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { copySnapshotTree, sessionSnapshotDirectory } from "../browser/snapshot-copy.ts";
 import { FORK_EVENT, type ForkRequest, type ForkResult } from "../../lib/events.ts";
 import { hcTerminal, hcTerminals, type Hc } from "../../lib/hc.ts";
 import { REMOTE_ENV } from "../../lib/remote.ts";
@@ -83,6 +84,10 @@ export async function forkHere(pi: ExtensionAPI, ctx: ExtensionContext, input: F
     entries: ctx.sessionManager.getEntries(), leafId: branchFromId,
     extra: (session) => forkEntries(session, { name, parentSession, sourceCwd: ctx.cwd }, pi.getActiveTools()),
   });
+  // Pi opens this prepared session as a resume, so its native fork event will not copy evidence.
+  const agentDir = getAgentDir();
+  await copySnapshotTree(sessionSnapshotDirectory(agentDir, ctx.sessionManager.getSessionId()),
+    sessionSnapshotDirectory(agentDir, prepared.sessionId));
   await localMachine.writeText(prepared.sessionFile, prepared.text, signal);
   // A prompt is Pi's initial message: one starting like an option or @file would be read as one.
   const prompt = input.prompt?.trim() ? (/^[-@]/.test(input.prompt) ? ` ${input.prompt}` : input.prompt) : undefined;

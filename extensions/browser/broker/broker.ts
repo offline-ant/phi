@@ -23,9 +23,8 @@ export function tabName(input: string): string {
 interface Entry {
   id: string;
   name: string;
-  openedBy: "broker" | "other";
-  /** Sync generation at registration; an older page snapshot cannot remove it. */
-  generation: number;
+  /** The Pi session that opened the tab; absent for tabs opened outside the broker. */
+  owner?: string;
   users: Set<string>;
   last?: { session: string; at: number };
   /** Settles when the latest holder or waiter of this tab releases it; calls queue behind it. */
@@ -53,14 +52,15 @@ class BrokerError extends Error {
 
 export interface BrokerOptions { paths: BrokerPaths; source: BrowserSource; idleMs: number }
 
-/** The only holder of one browser connection; any number of Pi sessions share its named tabs. */
+/** The only holder of one browser connection; Pi sessions keep their own named tabs. */
 export class Broker {
   private readonly options: BrokerOptions;
   private readonly server: Server;
   private readonly clients = new Set<Client>();
   private readonly entries = new Map<string, Entry>();
   private browser?: Promise<BrowserSession>;
-  private generation = 0;
+  // Discovery must not mistake a tab still being opened by the broker for a human tab.
+  private entriesQueue: Promise<unknown> = Promise.resolve();
   private nextLease = 1;
   private idle?: ReturnType<typeof setTimeout>;
   private stopping?: Promise<void>;
@@ -207,8 +207,16 @@ export class Broker {
     return this.browser;
   }
 
+  private withEntries<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.entriesQueue.then(operation);
+    this.entriesQueue = result.catch(() => {});
+    return result;
+  }
+
   /** Sync names with the browser's pages, then close broker-opened tabs no session still uses. */
-  private async check(): Promise<void> {
+  private check(): Promise<void> { return this.withEntries(() => this.syncEntries()); }
+
+  private async syncEntries(): Promise<void> {
     const browser = await this.browser?.catch(() => undefined);
     if (!browser) return;
     if (browser.closed) {
@@ -218,27 +226,27 @@ export class Broker {
       this.broadcast({ event: "browser-closed", reason: "The browser closed or disconnected; all its tabs are gone. The next call opens it again." });
       return;
     }
-    const generation = ++this.generation;
     let pages: { id: string; url: string }[];
     try { pages = await browser.pages(); }
     catch { return; }
     const present = new Set(pages.map(page => page.id));
     for (const entry of this.entries.values()) {
-      if (!present.has(entry.id) && entry.generation < generation) this.remove(entry);
+      if (!present.has(entry.id)) this.remove(entry);
     }
     for (const page of pages) {
-      if (!this.entries.has(page.id)) this.register(page.id, this.unique(tabName(page.url)), "other");
+      if (!this.entries.has(page.id)) this.register(page.id, this.unique(tabName(page.url)));
     }
     const recent = new Set([...this.clients].flatMap(client => [...client.recent.map(item => item.id), ...client.transient]));
     for (const entry of [...this.entries.values()]) {
-      if (entry.openedBy !== "broker" || recent.has(entry.id)) continue;
+      if (entry.owner === undefined || recent.has(entry.id)) continue;
+      // Retain ownership if closure fails; rediscovery must not expose the tab as external.
+      await browser.tab(entry.id).then(tab => tab.close());
       this.remove(entry);
-      await browser.tab(entry.id).then(tab => tab.close()).catch(() => {});
     }
   }
 
-  private register(id: string, name: string, openedBy: Entry["openedBy"]): Entry {
-    const entry: Entry = { id, name, openedBy, generation: this.generation + 1, users: new Set(), lock: Promise.resolve() };
+  private register(id: string, name: string, owner?: string): Entry {
+    const entry: Entry = { id, name, owner, users: new Set(), lock: Promise.resolve() };
     this.entries.set(id, entry);
     return entry;
   }
@@ -269,7 +277,7 @@ export class Broker {
   /** Closes a transient tab at the end of its call, unless a session's recent list holds it. */
   private async discard(client: Client, entry: Entry, tab: BrowserTab): Promise<boolean> {
     client.transient = client.transient.filter(id => id !== entry.id);
-    if (entry.openedBy !== "broker" || [...this.clients].some(other => other.recent.some(item => item.id === entry.id))) return false;
+    if (entry.owner === undefined || [...this.clients].some(other => other.recent.some(item => item.id === entry.id))) return false;
     await tab.close();
     this.remove(entry);
     return true;
@@ -291,37 +299,43 @@ export class Broker {
 
   private async open(client: Client, params: { tab?: string; id?: string; url?: string; create?: boolean; transient?: boolean }, signal: AbortSignal): Promise<OpenResult> {
     const warnings: string[] = [];
-    let entry: Entry | undefined;
-    let name: string | undefined;
-    if (params.id !== undefined) {
-      entry = this.entries.get(params.id);
-      if (!entry) throw new BrokerError("The tab was closed.", "tab-closed");
-    } else if (params.create) name = tabName(params.url ?? "about:blank");
-    else if (params.tab !== undefined) {
-      entry = [...this.entries.values()].find(candidate => candidate.name === params.tab);
-      if (!entry) {
-        if (!params.url) throw new Error(`Unknown tab "${params.tab}". List tabs, or give a url to open a new tab with this name.`);
-        if (!TAB_NAME.test(params.tab)) throw new Error("Tab names are 1–200 characters without whitespace or control characters.");
-        name = params.tab;
+    const { entry, created, browser } = await this.withEntries(async () => {
+      signal.throwIfAborted();
+      let entry: Entry | undefined;
+      let name: string | undefined;
+      if (params.id !== undefined) {
+        entry = this.entries.get(params.id);
+        if (!entry) throw new BrokerError("The tab was closed.", "tab-closed");
+      } else if (params.create) name = tabName(params.url ?? "about:blank");
+      else if (params.tab !== undefined) {
+        entry = [...this.entries.values()].find(candidate => candidate.name === params.tab);
+        if (!entry) {
+          if (!params.url) throw new Error(`Unknown tab "${params.tab}". List tabs, or give a url to open a new tab with this name.`);
+          if (!TAB_NAME.test(params.tab)) throw new Error("Tab names are 1–200 characters without whitespace or control characters.");
+          name = params.tab;
+        }
+      } else {
+        const last = client.recent[0];
+        entry = last && this.entries.get(last.id);
+        if (!entry) {
+          if (!params.url) throw new Error(last ? `Your last tab "${last.name}" was closed. Give a url to open a new tab.` : "This session has no tab yet. Give a url to open one.");
+          if (last) warnings.push(`Your last tab "${last.name}" was closed; opened a new tab.`);
+          name = tabName(params.url);
+        }
       }
-    } else {
-      const last = client.recent[0];
-      entry = last && this.entries.get(last.id);
-      if (!entry) {
-        if (!params.url) throw new Error(last ? `Your last tab "${last.name}" was closed. Give a url to open a new tab.` : "This session has no tab yet. Give a url to open one.");
-        if (last) warnings.push(`Your last tab "${last.name}" was closed; opened a new tab.`);
-        name = tabName(params.url);
+      if (entry?.owner !== undefined && entry.owner !== client.session) {
+        throw new Error(`Tab "${entry.name}" belongs to another Pi session. Choose an unused tab name and give a url.`);
       }
-    }
-    const browser = await this.connection();
-    const created = !entry;
-    if (!entry) {
-      const tab = await browser.openTab();
-      // Register and remember before any await so a concurrent check neither renames nor collects it.
-      entry = this.register(tab.id, this.unique(name!), "broker");
-    }
-    if (created ? params.transient : client.transient.includes(entry.id)) this.keepTransient(client, entry);
-    else this.remember(client, entry);
+      const browser = await this.connection();
+      const created = !entry;
+      if (!entry) {
+        const tab = await browser.openTab();
+        entry = this.register(tab.id, this.unique(name!), client.session!);
+      }
+      if (created ? params.transient : client.transient.includes(entry.id)) this.keepTransient(client, entry);
+      else this.remember(client, entry);
+      return { entry, created, browser };
+    });
     const lease = await this.acquire(client, entry, signal);
     if (entry.last && entry.last.session !== client.session && entry.users.has(client.session!)) {
       warnings.push(`Tab "${entry.name}" was used by session ${entry.last.session} at ${new Date(entry.last.at).toISOString()} since this session last used it.`);
@@ -334,13 +348,13 @@ export class Broker {
   private async list(client: Client): Promise<TabInfo[]> {
     const browser = await this.connection();
     const pages = new Map((await browser.pages()).map(page => [page.id, page]));
-    return Promise.all([...this.entries.values()].filter(entry => pages.has(entry.id)).map(async entry => {
+    return Promise.all([...this.entries.values()].filter(entry => pages.has(entry.id) && (entry.owner === undefined || entry.owner === client.session)).map(async entry => {
       const page = pages.get(entry.id)!;
       let title = page.title;
       if (title === undefined) {
         title = await browser.tab(entry.id).then(tab => tab.evaluate("document.title", { timeoutMs: 1_000 })).then(String, () => "");
       }
-      return { name: entry.name, url: page.url, title, openedBy: entry.openedBy, current: client.recent[0]?.id === entry.id,
+      return { name: entry.name, url: page.url, title, openedBy: entry.owner === undefined ? "other" : "broker", current: client.recent[0]?.id === entry.id,
         mine: entry.last?.session === client.session,
         ...(entry.last ? { lastSession: entry.last.session, lastUsedAt: new Date(entry.last.at).toISOString() } : {}) };
     }));

@@ -9,6 +9,12 @@ const ARTIFACTS = new Set(["manifest.json", ...Object.values(SNAPSHOT_FILES)]);
 const MAX_BYTES = 256 * 1024 * 1024;
 const MAX_FILE_BYTES = 4 * 1024 * 1024 + 16 * 1024;
 
+/** The snapshot directory of a Pi session in its agent directory. */
+export function sessionSnapshotDirectory(agentDir: string, session: string): string {
+  if (!/^[A-Za-z0-9_-]+$/.test(session)) throw new Error("Invalid browser snapshot session ID.");
+  return path.join(agentDir, "browser", session, "snapshots");
+}
+
 /** Copy one store's immutable evidence, preserving IDs/cursors, into a new store.
  * Missing sources are empty. Existing destinations and active source locks fail.
  * Copies at most 64 snapshots / 256 MiB; never copies profiles, pending writes, or locks.

@@ -62,7 +62,7 @@ async function ownerOf(profileDir: string): Promise<{ pid: number; browserPid: n
 }
 
 for (const engine of ["chromium", "firefox"] as const) {
-  test(`${engine}: sessions share one broker, named tabs, recent lists and idle exit`, { timeout: 120_000 }, async t => {
+  test(`${engine}: sessions share one broker but own their tabs; recent lists and idle exit`, { timeout: 120_000 }, async t => {
     const root = await isolateBrokers(t);
     let started!: () => void;
     const startedRequest = new Promise<void>(resolve => { started = resolve; });
@@ -103,38 +103,29 @@ for (const engine of ["chromium", "firefox"] as const) {
     assert.equal(other.tab.id, first.tab.id, "a url alone navigates the last tab, not a new one");
     await other.tab.release();
 
-    const shared = await b.open({ tab: firstName });
-    assert.deepEqual(shared.warnings, [], "first use by another session is not a conflict");
-    assert.equal(await shared.tab.evaluate("document.title"), "/search?q=1");
-    await shared.tab.release();
-    const warned = await a.open({});
-    assert.equal(warned.warnings.length, 1);
-    assert.match(warned.warnings[0]!, /was used by session B at .* since this session last used it/);
-    await warned.tab.release();
-    const unwarned = await a.open({});
-    assert.deepEqual(unwarned.warnings, []);
-    await unwarned.tab.release();
-
+    await assert.rejects(b.open({ tab: firstName }), /belongs to another Pi session/);
+    await assert.rejects(b.open({ tab: firstName, url: `${origin}/other` }), /belongs to another Pi session/);
+    await assert.rejects(b.open({ id: first.tab.id }), /belongs to another Pi session/);
     const listed = await a.list();
     const mine = listed.find(tab => tab.name === firstName)!;
     assert.deepEqual([mine.url, mine.title, mine.openedBy, mine.current, mine.mine, mine.lastSession], [`${origin}/search?q=1`, "/search?q=1", "broker", true, true, "A"]);
-    const theirs = listed.find(tab => tab.name === "docs")!;
-    assert.deepEqual([theirs.url, theirs.title, theirs.current, theirs.mine, theirs.lastSession], [`${origin}/docs`, "/docs", false, false, "B"]);
-    assert(Number.isFinite(Date.parse(theirs.lastUsedAt!)));
-    assert.equal((await b.list()).find(tab => tab.name === firstName)!.lastSession, "A");
+    assert.deepEqual(listed.map(tab => tab.name), [firstName]);
+    const theirs = (await b.list());
+    assert.deepEqual(theirs.map(tab => [tab.name, tab.current, tab.mine, tab.lastSession]), [["docs", true, true, "B"]]);
+    assert(Number.isFinite(Date.parse(theirs[0]!.lastUsedAt!)));
 
     const duplicate = await a.open({ create: true, url: `${origin}/search?q=1` });
     assert.equal(duplicate.tab.name, `127.0.0.1:${port}+10-2`, "automatic names are unique");
     await duplicate.tab.release();
 
-    // A call holds its tab until release: the same tab from another session waits; a cancelled waiter releases nothing.
+    // A call holds its tab until release: another call from the same session waits; a cancelled waiter releases nothing.
     const holder = await a.open({ tab: firstName });
     await holder.tab.evaluate("window.order = ['A1']");
     const cancel = new AbortController();
     const cancelled = a.open({ tab: firstName }, cancel.signal);
     await delay(100);
     let waited = false;
-    const waiter = b.open({ tab: firstName }).then(result => { waited = true; return result; });
+    const waiter = a.open({ tab: firstName }).then(result => { waited = true; return result; });
     await delay(100);
     cancel.abort(new Error("waiter cancelled"));
     await assert.rejects(cancelled, /cancelled/);
@@ -178,6 +169,12 @@ for (const engine of ["chromium", "firefox"] as const) {
     const human = (await a.list()).find(tab => tab.url === `${origin}/human`)!;
     assert.equal(human.openedBy, "other");
     assert.equal(human.lastSession, undefined);
+    const manuallyOpened = await a.open({ tab: human.name });
+    await manuallyOpened.tab.release();
+    await (await b.open({ tab: human.name })).tab.release();
+    const manualAgain = await a.open({ tab: human.name });
+    assert.match(manualAgain.warnings[0]!, /was used by session B/);
+    await manualAgain.tab.release();
 
     // Ten more tabs push A's older tabs out of its recent list; the next check closes
     // broker-opened tabs in no session's list, keeping B's and the human tab.
@@ -185,8 +182,8 @@ for (const engine of ["chromium", "firefox"] as const) {
     let names = (await a.list()).map(tab => tab.name);
     for (let index = 1; index <= 10; index++) assert(names.includes(`l${index}`));
     assert(!names.includes(duplicate.tab.name), "A's evicted tab closed");
-    assert(names.includes(firstName), "still in B's recent list");
-    assert(names.includes(replacement.tab.name));
+    await assert.rejects(a.open({ tab: firstName }), /Unknown tab/);
+    assert((await b.list()).some(tab => tab.name === replacement.tab.name), "B’s tab survives A’s eviction");
     assert(names.includes(human.name));
 
     // Transient tabs (web_search) have their own window of ten: they never evict a recent tab or become the default.
@@ -207,21 +204,22 @@ for (const engine of ["chromium", "firefox"] as const) {
     assert.equal(await closing.tab.close(), true);
     await closing.tab.release();
     assert(!(await a.list()).some(tab => tab.name === closing.tab.name), "close removes the tab at once");
-    // A transient tab another session used through a recent list stays open.
+    // Other sessions cannot adopt transient tabs, including tabs waiting for attention.
     const used = await a.open({ create: true, transient: true, url: `${origin}/used` });
     await used.tab.release();
-    await (await b.open({ tab: used.tab.name })).tab.release();
+    await assert.rejects(b.open({ tab: used.tab.name }), /belongs to another Pi session/);
+    await assert.rejects(b.open({ id: used.tab.id }), /belongs to another Pi session/);
     const reused = await a.open({ id: used.tab.id });
-    assert.equal(await reused.tab.close(), false);
+    assert.equal(await reused.tab.close(), true);
     await reused.tab.release();
-    assert((await a.list()).some(tab => tab.name === used.tab.name));
 
-    // Disconnecting B is also a check: its tabs leave every list and close.
+    // Disconnecting B is also a check: its tabs close and their names are free.
     await b.close();
-    await waitFor(async () => !(await a.list()).some(tab => tab.name === firstName), 5_000, "B's tabs to close");
-    names = (await a.list()).map(tab => tab.name);
-    assert(!names.includes(replacement.tab.name));
-    assert(names.includes(human.name), "human tabs are never closed automatically");
+    const replacementName = await a.open({ tab: replacement.tab.name, url: origin });
+    assert.equal(replacementName.created, true);
+    assert.notEqual(replacementName.tab.id, replacement.tab.id);
+    await replacementName.tab.release();
+    assert((await a.list()).some(tab => tab.name === human.name), "human tabs are never closed automatically");
     const humanTab = await a.open({ tab: human.name });
     assert.equal(await humanTab.tab.evaluate("location.pathname"), "/human");
     await humanTab.tab.release();

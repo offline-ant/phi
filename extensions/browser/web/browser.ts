@@ -172,7 +172,7 @@ export class BrowserResearch {
         const request = { id: randomUUID(), reason: headless ? `${reason} The research browser is headless: no visible window is available; only a host-provided programmatic intervention can correct this live page.` : reason, url, tab: activeTab.name };
         progress?.(`Needs attention: ${request.reason} (${url})`);
         if (!attention) throw new WebAttentionRequired(reason, activeTab.name, url, headless);
-        // Not using the tab while a person works: others may inspect or correct it meanwhile.
+        // Release the tab while a person works so this session can inspect or correct it meanwhile.
         await activeTab.release();
         tab = undefined;
         const continued = await abortable(Promise.resolve().then(() => attention(request, signal)), signal);

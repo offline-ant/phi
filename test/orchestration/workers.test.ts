@@ -3,6 +3,8 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { test } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { SnapshotStore } from "../../extensions/browser/snapshots.ts";
+import { sessionSnapshotDirectory } from "../../extensions/browser/snapshot-copy.ts";
 import workerTools, { WORKER_ENTRY } from "../../extensions/orchestration/workers.ts";
 import { artifact, parseRequest, type WorkerResult } from "../../extensions/orchestration/protocol.ts";
 import { runWorker } from "../../extensions/orchestration/runner.ts";
@@ -160,6 +162,28 @@ test("workers and forks here inherit this session's SSH target with remote folde
   fake.terminals.set("t1", terminalRecord("t1", {}, { parent: null }));
   await withHc(hc, () => forkHere(pi.api, ctx, {}, null));
   assert.deepEqual([runs()[4].parent, runs()[4].no_parent, runs()[4].labels["herdr.space"]], [undefined, true, undefined]);
+});
+
+test("fork-here copies saved browser evidence before starting its independent session", async (t) => {
+  const dir = tempDir();
+  const session = parentSession(dir);
+  const snapshots = new SnapshotStore({ directory: sessionSnapshotDirectory(dir, session.getSessionId()) });
+  const saved = await snapshots.save({ kind: "browser", metadata: {}, md: "Parent evidence" });
+  const hc = await fakeHc({
+    "terminal.list": () => ({ terminals: [], machines: [], hidden_finished: 0 }),
+    "terminal.get": () => terminalRecord("t1", {}),
+    "terminal.run": async (params) => {
+      const child = SessionManager.open(params.argv[params.argv.indexOf("--session") + 1]);
+      assert.notEqual(child.getSessionId(), session.getSessionId());
+      const copied = new SnapshotStore({ directory: sessionSnapshotDirectory(dir, child.getSessionId()) });
+      assert.equal((await copied.read(saved.id)).text, "Parent evidence");
+      return terminalRecord("t2", params.labels);
+    },
+  });
+  t.after(() => hc.close());
+  const result = await withEnv({ PI_CODING_AGENT_DIR: dir }, () =>
+    withHc(hc, () => forkHere(fakePi().api, fakeContext({ cwd: dir, session }), {}, null)));
+  assert.equal(result.terminal, "t2");
 });
 
 test("a worker that exits without a result fails with its last reply; cancellation ends its terminal", async (t) => {

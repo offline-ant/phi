@@ -36,8 +36,8 @@ export interface OpenResult {
   warnings: string[];
 }
 
-/** Increment for incompatible broker request or response changes. */
-export const BROKER_PROTOCOL_VERSION = 2;
+/** Increment for incompatible broker request, response or behavior changes. */
+export const BROKER_PROTOCOL_VERSION = 3;
 
 /** Keep this diagnostic usable on either side of the handshake. */
 export function protocolMismatch(expected: number, received: unknown): string {

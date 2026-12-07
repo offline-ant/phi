@@ -7,12 +7,7 @@ import { registerWebBackendCommand } from "./backend-command.ts";
 import { browserCandidates, browserHeadless, browserProbes, browserSource, createBrowserSelection, resolveBrowser, type BrowserSelection, type BrowserTarget } from "./browser-selection.ts";
 import { registerBrowserCommand } from "./browser-command.ts";
 import { createWebTools, SnapshotStore, WebAttentionRequired } from "./web/index.ts";
-import { copySnapshotTree } from "./snapshot-copy.ts";
-
-function sessionRoot(session: string): string {
-  if (!/^[A-Za-z0-9_-]+$/.test(session)) throw new Error("Invalid browser snapshot session ID.");
-  return path.join(getAgentDir(), "browser", session);
-}
+import { copySnapshotTree, sessionSnapshotDirectory } from "./snapshot-copy.ts";
 
 /** Static definitions are available during tool selection; resources start only on execution. */
 export default function browserExtension(pi: ExtensionAPI): void {
@@ -30,8 +25,7 @@ export default function browserExtension(pi: ExtensionAPI): void {
     if (closing) throw new Error("pi-browser extension is shut down.");
     if (host) return host;
     const session = ctx.sessionManager.getSessionId();
-    const root = sessionRoot(session);
-    const snapshots = new SnapshotStore({ directory: path.join(root, "snapshots") });
+    const snapshots = new SnapshotStore({ directory: sessionSnapshotDirectory(getAgentDir(), session) });
     const selection = createBrowserSelection();
     const headless = browserHeadless();
     const x11Display = process.env.PI_BROWSER_X11_DISPLAY;
@@ -103,8 +97,8 @@ export default function browserExtension(pi: ExtensionAPI): void {
     ready = (async () => {
       if (!event.previousSessionFile) throw new Error("Snapshot fork requires the previous session file.");
       const previous = SessionManager.open(event.previousSessionFile).getSessionId();
-      await copySnapshotTree(path.join(sessionRoot(previous), "snapshots"),
-        path.join(sessionRoot(ctx.sessionManager.getSessionId()), "snapshots"));
+      await copySnapshotTree(sessionSnapshotDirectory(getAgentDir(), previous),
+        sessionSnapshotDirectory(getAgentDir(), ctx.sessionManager.getSessionId()));
     })();
     await ready;
   });

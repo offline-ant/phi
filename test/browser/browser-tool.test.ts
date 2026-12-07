@@ -22,7 +22,7 @@ type PageOutput = Exclude<Static<typeof browserOutputSchema>, { tabs: unknown }>
 type PageResult = { content: { type: string; text?: string }[]; details: BrowserResultDetails; structuredContent: PageOutput };
 
 for (const engine of ["chromium", "firefox"] as const) {
-  test(`${engine}: browser tool uses named shared tabs and saves evidence`, { timeout: 90_000 }, async t => {
+  test(`${engine}: browser tool uses session-owned named tabs and saves evidence`, { timeout: 90_000 }, async t => {
     const root = await isolateBrokers(t);
     let entered!: () => void;
     let gate: ServerResponse | undefined;
@@ -96,19 +96,20 @@ for (const engine of ["chromium", "firefox"] as const) {
     const back = await page({ tab: name, eval: "location.search" });
     assert.equal(back.details.eval_result, "?x=1");
 
-    // Another session may use any tab; this session's next call is warned.
-    const { tab } = await other.open({ tab: name });
-    await tab.evaluate("document.title = 'changed by B'");
-    await tab.release();
-    const warned = await page({ eval: "document.title" });
-    assert.equal(warned.details.eval_result, "changed by B");
-    assert.match(warned.details.warnings?.[0] ?? "", /used by session B/);
-    assert.match(text(warned), /Warning: Tab .* was used by session B/);
+    // An inherited tab name cannot resolve to another session’s live tab.
+    const otherTool = createBrowserTool({ browser: () => other, snapshots });
+    const otherExecute = (params: Params) => otherTool.tool.execute("other", params, undefined, undefined, context);
+    await assert.rejects(otherExecute({ tab: name, eval: "document.title" }), /belongs to another Pi session/);
+    await assert.rejects(otherExecute({ tab: name, url: `${origin}/other` }), /belongs to another Pi session/);
+    const independent = await otherExecute({ url: `${origin}/one?x=1`, eval: "document.title = 'changed by B'" });
+    assert.equal((independent.details as BrowserResultDetails).tab, `${name}-2`);
+    const unchanged = await page({ eval: "document.title" });
+    assert.equal(unchanged.details.eval_result, "/one?x=1");
 
     const listed = await execute({ list: true });
     const tabs = (listed.details as BrowserListDetails).tabs;
     assert.deepEqual(tabs.map(tab => tab.name).sort(), ["docs", name].sort());
-    assert.match(text(listed), new RegExp(`^${name.replaceAll(".", "\\.").replace("+", "\\+")}\t${origin}/one\\?x=1\tchanged by B\tdefault\tlast used by this session at `, "m"));
+    assert.match(text(listed), new RegExp(`^${name.replaceAll(".", "\\.").replace("+", "\\+")}\t${origin}/one\\?x=1\t/one\\?x=1\tdefault\tlast used by this session at `, "m"));
     assert.match(text(listed), /^docs\thttp.*\/docs\t\/docs\tlast used by this session at [^\t]+$/m);
     const listedOutput = (listed as unknown as { structuredContent: Static<typeof browserOutputSchema> }).structuredContent;
     assert.equal(Check(browserOutputSchema, listedOutput), true);
@@ -164,7 +165,7 @@ test("a closed last tab without a url is an error; with a url a new tab opens an
 });
 
 for (const engine of ["chromium", "firefox"] as const) {
-  test(`${engine}: concurrent calls on one tab from two sessions run whole calls in turn`, { timeout: 60_000 }, async t => {
+  test(`${engine}: concurrent calls on one session’s tab run whole calls in turn`, { timeout: 60_000 }, async t => {
     const root = await isolateBrokers(t);
     const origin = await fixtureServer(t, (request, response) => {
       response.setHeader("Content-Type", "text/html");
@@ -172,14 +173,11 @@ for (const engine of ["chromium", "firefox"] as const) {
     });
     const source = { browser: engine, profileDir: path.join(root, "profile"), headless: true };
     const snapshots = new SnapshotStore({ directory: path.join(root, "snapshots") });
-    const sessions = ["A", "B"].map(session => {
-      const client = new BrowserClient({ source, session, idleMs: 300 });
-      t.after(() => client.close());
-      const set = createBrowserTool({ browser: () => client, snapshots });
-      return async (params: Params, signal?: AbortSignal) =>
-        (await set.tool.execute("test", params, signal, undefined, context)) as { content: { type: string; text?: string }[]; details: BrowserResultDetails };
-    });
-    const [a, b] = sessions as [typeof sessions[0], typeof sessions[0]];
+    const client = new BrowserClient({ source, session: "A", idleMs: 300 });
+    t.after(() => client.close());
+    const set = createBrowserTool({ browser: () => client, snapshots });
+    const a = async (params: Params, signal?: AbortSignal) =>
+      (await set.tool.execute("test", params, signal, undefined, context)) as PageResult;
     await a({ tab: "shared", url: `${origin}/shared` });
     // Each call logs its start and end with a pause between, then labels the page; its capture follows.
     const step = (label: string) => `(async () => { (window.log ??= []).push('${label}-start'); await new Promise(r => setTimeout(r, 400)); window.log.push('${label}-end'); document.title = window.log.join(','); return window.log.join(','); })()`;
@@ -188,8 +186,8 @@ for (const engine of ["chromium", "firefox"] as const) {
     const cancel = new AbortController();
     const cancelled = assert.rejects(a({ tab: "shared", eval: step("C") }, cancel.signal), /cancelled/);
     await new Promise(resolve => setTimeout(resolve, 100));
-    // B navigates: interleaved, its navigation would replace the page before A's final capture.
-    const second = b({ tab: "shared", url: `${origin}/b`, eval: step("B") });
+    // The next call navigates: interleaved, its navigation would replace the page before the first capture.
+    const second = a({ tab: "shared", url: `${origin}/b`, eval: step("B") });
     cancel.abort(new Error("waiting call cancelled"));
     await cancelled;
     const [one, two] = await Promise.all([first, second]);
