@@ -5,24 +5,24 @@ import execLints from "../../../extensions/safety/exec-lints.ts";
 type Result = { block?: boolean; reason?: string } | undefined;
 type Handler = (event: unknown) => Promise<Result>;
 
-function lints(): { handle: Handler; newTurn: () => Promise<unknown> } {
+function lints(): Handler {
   const handlers = new Map<string, Handler>();
   execLints({
     on: (name: string, handler: Handler) => handlers.set(name, handler),
     registerCommand: () => undefined,
   } as unknown as Parameters<typeof execLints>[0]);
-  return { handle: handlers.get("tool_call")!, newTurn: () => handlers.get("turn_start")!({}) };
+  return handlers.get("tool_call")!;
 }
 
 test("execution lints inspect neutral panel commands and text, not keys", async () => {
-  const { handle } = lints();
+  const handle = lints();
   assert.equal((await handle({ toolName: "panel_start", input: { name: "test", command: "git restore src" } }))?.block, true);
   assert.equal((await handle({ toolName: "panel_send", input: { name: "test", text: "git restore src" } }))?.block, true);
   assert.equal(await handle({ toolName: "panel_send", input: { name: "test", keys: ["ctrl+c"] } }), undefined);
 });
 
 test("ephemeral and print-mode Pi launches are always blocked with orchestration recovery guidance", async () => {
-  const { handle, newTurn } = lints();
+  const handle = lints();
   for (const toolName of ["bash", "panel_start", "panel_send"]) {
     for (const command of ["pi --no-session", "pi -p 'implement the plan'", "pi --print 'review'"]) {
       const input = toolName === "panel_send" ? { name: "p", text: command } : { name: "p", command };
@@ -34,14 +34,13 @@ test("ephemeral and print-mode Pi launches are always blocked with orchestration
         assert.match(result!.reason!, /`ask`/);
         assert.match(result!.reason!, /orchestration.*fail|spawn.*denied/i);
         assert.deepEqual(input, toolName === "panel_send" ? { name: "p", text: command } : { name: "p", command });
-        if (attempt === 1) await newTurn();
       }
     }
   }
 });
 
 test("Pi launch guards inspect wrapped and nested shell commands regardless of length", async () => {
-  const { handle } = lints();
+  const handle = lints();
   for (const command of [
     "/opt/bin/pi --no-session --model example/model",
     "cd project && pi --print 'review' > result.log 2>&1 &",
@@ -61,7 +60,7 @@ test("Pi launch guards inspect wrapped and nested shell commands regardless of l
 });
 
 test("Pi launch guards do not treat ordinary text or other executables as forbidden launches", async () => {
-  const { handle } = lints();
+  const handle = lints();
   for (const command of [
     "pi --version",
     "pi --help",
@@ -81,72 +80,53 @@ test("Pi launch guards do not treat ordinary text or other executables as forbid
   }
 });
 
-test("commands of 120 characters or more skip every lint except the git and Pi launch guards", async () => {
-  const { handle } = lints();
-  const long = (command: string) => command.padEnd(120);
-  for (const command of ["grep -rn foo src", "sleep 600", "npm run check | tail -10"]) {
-    assert.equal((await handle({ toolName: "bash", input: { command: command.padEnd(119) } }))?.block, true, command);
-    assert.equal(await handle({ toolName: "bash", input: { command: long(command) } }), undefined, command);
-  }
-  assert.equal(await handle({ toolName: "panel_send", input: { name: "p", text: long("sleep 60") } }), undefined);
-  for (const command of ["git restore src", "git checkout main", "git stash"]) {
-    assert.equal((await handle({ toolName: "bash", input: { command: long(command) } }))?.block, true, command);
-  }
-});
-
-test("standalone local grep is blocked once in favor of rg; pipeline filters, remote and panel commands are not", async () => {
-  const { handle, newTurn } = lints();
+test("git guards parse local commands, so quoted text, remote commands and read-only forms pass", async () => {
+  const handle = lints();
   const bash = (command: string) => handle({ toolName: "bash", input: { command } });
-  const blocked = await bash("grep -rn foo src");
-  assert.equal(blocked?.block, true);
-  assert.match(blocked!.reason!, /Use `rg` \(ripgrep\)/);
-  assert.equal(await bash("grep -rn foo src"), undefined);
-  await newTurn();
-  assert.equal((await bash("cd src && /usr/bin/grep foo x.ts"))?.block, true);
-  for (const command of ["ps aux | grep node", "ssh host 'grep -rn foo /etc'", "ssh host grep foo /etc/hosts", "rg -n foo src"]) {
+  for (const command of [
+    "git restore src",
+    "cd repo && git -C sub -c core.x=1 restore --staged --worktree f",
+    "git restore -SW f",
+    "sudo git checkout -- f",
+    "timeout 30 bash -c 'git stash push -q'",
+    `echo setup; ${" ".repeat(120)}git stash`,
+  ]) {
+    assert.equal((await bash(command))?.block, true, command);
+  }
+  for (const command of [
+    "git stash list | head -1",
+    "git -C repo stash show -p",
+    "git restore --staged f",
+    "git restore -S f",
+    "git commit -m 'no git checkout or git restore here'",
+    "rg -n 'git stash' src",
+    "echo git checkout main",
+    "ssh host 'git checkout main'",
+    "git log --oneline -- checkout.ts",
+    // Heredoc bodies are file contents, not commands.
+    "cat > notes.md <<'EOF'\ngit checkout main\nthis checkout's source\nEOF\ncat notes.md",
+  ]) {
     assert.equal(await bash(command), undefined, command);
   }
-  assert.equal(await handle({ toolName: "panel_send", input: { name: "p", text: "grep foo x" } }), undefined);
 });
 
-test("a trailing pipe tail on build output is blocked once and never rewritten, keeping its redirections in the suggestion", async () => {
-  const { handle, newTurn } = lints();
-  // The real case: silently stripping `| tail …` also dropped `> s1-big.log`.
-  const command = "cd /sn/lace && CARGO_TARGET_DIR=/x timeout 600 cargo test -p lace --lib foo -- --ignored 2>&1 | tail -15 > /b/s1.log";
-  const input = { name: "big-gen", command };
-  const result = await handle({ toolName: "panel_start", input });
-  assert.equal(result?.block, true);
-  assert.equal(input.command, command);
-  assert.equal(/Re-run without the pipe tail: `(.*)`$/s.exec(result!.reason!)?.[1],
-    "cd /sn/lace && CARGO_TARGET_DIR=/x timeout 600 cargo test -p lace --lib foo -- --ignored 2>&1 > /b/s1.log");
-  // A deliberate retry in the same turn passes, whichever tool it uses.
-  assert.equal(await handle({ toolName: "bash", input: { command } }), undefined);
-  await newTurn();
-
-  const suggestion = async (toolName: string, text: string) => {
-    await newTurn();
-    const input = toolName === "panel_send" ? { name: "p", text } : { name: "p", command: text };
-    const blocked = await handle({ toolName, input });
-    return blocked?.block ? /Re-run without the pipe tail: `(.*)`$/s.exec(blocked.reason!)?.[1] : undefined;
-  };
-  assert.equal(await suggestion("bash", "npm run check | tail -10"), "npm run check");
-  assert.equal(await suggestion("panel_send", "cargo build --release 2>&1 | grep -v warn | tail -n 20 2>/dev/null"), "cargo build --release 2>&1 | grep -v warn 2>/dev/null");
-  assert.equal(await suggestion("bash", "(make check | tail -5)"), "(make check )");
-  assert.equal(await suggestion("bash", "./build.sh &>log.txt | tail -3 >>'out file'"), "./build.sh &>log.txt >>'out file'");
-  assert.equal(await suggestion("bash", "npm run build:prod | tail -3"), "npm run build:prod");
-  for (const command of [
-    // Only the pipeline feeding tail counts, not paths or earlier commands.
-    "cd build && ls | tail -3",
-    "cat /home/user/project/build.log | tail -20",
-    "cargo check; git log --oneline | tail -5",
-    "ssh host 'cargo build' | tail -5",
-    "cargo build | tail -5; echo done",
-  ]) {
-    assert.equal(await suggestion("bash", command), undefined, command);
+test("a blocked checkout or stash passes when retried later, for example after the user approved it", async () => {
+  const handle = lints();
+  const bash = (command: string) => handle({ toolName: "bash", input: { command } });
+  for (const command of ["git checkout -- f", "git stash"]) {
+    const blocked = await bash(command);
+    assert.equal(blocked?.block, true, command);
+    assert.match(blocked!.reason!, /Ask the user for permission, then retry the exact same command/);
   }
+  assert.equal(await bash("git checkout -- f"), undefined);
+  assert.equal(await bash("git stash"), undefined);
+  assert.equal((await bash("git checkout -- g"))?.block, true);
+  // git restore stays blocked.
+  assert.equal((await bash("git restore f"))?.block, true);
+  assert.equal((await bash("git restore f"))?.block, true);
 });
 
-test("bash permits file creation and editing on the first call and subsequent turns", async () => {
+test("bash permits file creation and editing on every call", async () => {
   const commands = [
     "cd src && python3 -c \"import pathlib; p=pathlib.Path('a.py'); p.write_text(p.read_text().replace('a','b'))\"",
     "uv run --no-project python -I - <<'EOF'\nimport re\ns=open('a').read()\nopen('a','w').write(re.sub('a','b',s))\nEOF",
@@ -159,17 +139,16 @@ test("bash permits file creation and editing on the first call and subsequent tu
     "tee a.py <<EOF\nprint(1)\nEOF",
   ];
   for (const command of commands) {
-    const { handle, newTurn } = lints();
+    const handle = lints();
     const event = { toolName: "bash", input: { command } };
     assert.equal(await handle(event), undefined, command);
-    await newTurn();
     assert.equal(await handle(event), undefined, command);
   }
-  assert.equal(await lints().handle({ toolName: "panel_send", input: { name: "p", text: "sed -i s/a/b/ a.py" } }), undefined);
+  assert.equal(await lints()({ toolName: "panel_send", input: { name: "p", text: "sed -i s/a/b/ a.py" } }), undefined);
 });
 
 test("sleeping to wait is blocked in favor of the wait tool, short pauses and remote or panel commands are not", async () => {
-  const { handle } = lints();
+  const handle = lints();
   const bash = (command: string) => handle({ toolName: "bash", input: { command } });
   for (const command of [
     "sleep 600; awk '/^(pass|FAIL)/' /tmp/mac-baseline.log; tail -2 /tmp/mac-baseline.log",
@@ -185,6 +164,8 @@ test("sleeping to wait is blocked in favor of the wait tool, short pauses and re
     "env FOO=1 nice -n 5 sh -ec 'sleep 30'",
     "/bin/bash -lc \"bash -c 'sleep 10'\"",
     "while true; do bash -c 'sleep 1'; done",
+    `echo setup; ${" ".repeat(120)}sleep 60`,
+    "cat > a.txt <<'EOF'\ntext\nEOF\nsleep 60",
   ]) {
     const result = await bash(command);
     assert.equal(result?.block, true, command);
@@ -203,6 +184,7 @@ test("sleeping to wait is blocked in favor of the wait tool, short pauses and re
     "bash -c 'sleep 1; echo ok'",
     "bash script.sh sleep 600",
     "ssh host bash -c 'sleep 30'",
+    "cat > poll.sh <<'EOF'\nwhile true; do sleep 60; done\nEOF\nchmod +x poll.sh",
   ]) {
     assert.equal(await bash(command), undefined, command);
   }

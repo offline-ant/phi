@@ -23,8 +23,8 @@ function absolute(word: string, cwd: string): string {
   return resolve(cwd, word === "~" ? homedir() : word.startsWith("~/") ? resolve(homedir(), word.slice(2)) : word);
 }
 
-/** Keep shell arguments before and after heredocs without treating every payload word as a bare filename. */
-function shellText(command: string): string {
+/** The command without heredoc bodies: its shell lines only, so payload text is not read as commands or bare filenames. */
+export function shellText(command: string): string {
   const shell: string[] = [];
   const pending: { word: string; stripTabs: boolean }[] = [];
   for (const line of command.split("\n")) {

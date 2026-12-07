@@ -84,17 +84,19 @@ Codemode scripts may call `ask`.
   changing its stdout. When a script calls bash, the enclosing tool result
   also reports these warnings even if the script returns only stdout.
 - `/exec-lints` toggles command lints on `bash`, `panel_start` and
-  `panel_send`:
-  - git and pipe-tail guards;
-  - the first standalone local `grep` is blocked once in favor of `rg`;
+  `panel_send`. They parse local commands, also behind wrappers and in
+  `<shell> -c` scripts; quoted text, heredoc bodies and `ssh` commands are not
+  inspected. They apply regardless of command length:
+  - `git restore` is always blocked, except `--staged` without `--worktree`;
+  - `git checkout` and `git stash` (not `stash list` or `stash show`) are blocked
+    once per exact command; the same command passes later in the session, for
+    example after the user approved it;
   - a local `sleep` of 6 seconds or more, or any `sleep` in a shell loop, is
     blocked in favor of the `wait` tool (not in `panel_start`);
   - `pi` launches with `--no-session`, `-p` or `--print` are always blocked,
     pointing to `do`, or to `ask` when spawning failed.
 
-  Commands of 120 characters or more skip every command lint except the git
-  and Pi launch guards. This is command inspection, not a security boundary;
-  file lints apply independently of command length.
+  This is command inspection, not a security boundary.
 - Under `PI_REMOTE` ([remote execution](orchestration.md#remote-execution-over-ssh-pi_remote))
   `bash`, `edit` and `write` run over SSH with the same 900-second default and
   no changed-file lints: local linters cannot see the remote files. Command lints

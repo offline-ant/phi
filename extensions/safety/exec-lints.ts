@@ -1,66 +1,38 @@
 /**
- * Execution-level lints and safety guards.
+ * Execution-level safety guards and the sleep lint, for bash, panel_start and panel_send.
  *
- * Length limit:
- * - The grep, sleep, pipe-tail, and (disabled) Rust formatter lints apply only to
- *   commands shorter than 120 characters; longer commands pass unchanged.
- *   The git guards and Pi launch guards apply regardless of length.
+ * Commands are parsed, not matched as text: only local commands count, including
+ * those behind wrappers (`timeout 300`, `env X=1`, `nice -n 5`) and in local
+ * `bash|sh|dash|zsh|fish -c '…'` scripts. Quoted arguments, `ssh` commands and
+ * `echo` text and heredoc bodies are not commands. Every guard applies regardless of
+ * command length.
  *
  * Pi launches:
- * - local `pi --no-session`, `pi -p` and `pi --print` are always blocked,
- *   including command wrappers and nested shell -c scripts. Use do;
+ * - local `pi --no-session`, `pi -p` and `pi --print` are always blocked. Use do;
  *   orchestration failures or denied spawning require user guidance via ask.
  *
- * Grep:
- * - standalone local `grep` in bash: blocked on first attempt, allowed on retry
- *   (warn once) — use `rg` (ripgrep) instead; the built-in grep tool is disabled.
- * - `grep` used as a pipeline filter (`... | grep ...`) is allowed because it
- *   filters stdin rather than searching files.
- * - `grep` inside remote/nested quoted commands (for example `ssh host '... grep ...'`)
- *   is ignored because the remote may lack `rg`.
- *
- * Git safety:
- * - `git restore`: always blocked (other agents may have uncommitted work).
- * - `git checkout`: blocked on first attempt, allowed on retry (warn once).
- * - `git stash`: blocked on first attempt, allowed on retry (warn once).
- *
- * Pipe-tail lint:
- * - local `| tail -<n>` at the end of a pipe decreases observability for the user
- *   — they can't scroll back to see the full output.
- * - `tail` inside remote/nested quoted commands and `tail` filtering `ssh` output
- *   are ignored because they may be needed to reduce remote output.
- * - Only triggers when the pipeline feeding `tail` builds, checks, or tests: a
- *   command named `build…`/`check…`/`test…`, or a `build`/`check`/`test` argument
- *   (also `build:prod` and similar script names).
- * - The command is blocked once (in bash, panel_start, and panel_send alike) and
- *   never rewritten; the suggested retry drops only the `| tail …` segment and
- *   keeps its redirections, so `cmd | tail -5 > log` suggests `cmd > log`.
+ * Git safety (other agents may have uncommitted work):
+ * - `git restore`: always blocked, except `--staged` without `--worktree`
+ *   (it changes only the index).
+ * - `git checkout` and `git stash` (except `stash list` and `stash show`): the first
+ *   attempt of each exact command is blocked; the same command passes later in the session,
+ *   for example after the user approved it in a reply.
  *
  * Sleep lint:
- * - a local `sleep` of 6 seconds or more, or any `sleep` inside a shell loop
- *   (polling), in bash or panel_send: always blocked. Agents should react when
- *   something is ready with the `wait` tool instead of guessing a duration.
- * - Scripts of local `bash|sh|dash|zsh|fish -c '…'`, also behind wrappers such as
- *   `timeout 300`, `env X=1`, or `nice -n 5`, are checked by the same rules.
+ * - a local `sleep` of 6 seconds or more, or any `sleep` inside a shell loop (polling),
+ *   in bash or panel_send: always blocked. Agents should react when something is ready
+ *   with the `wait` tool instead of guessing a duration.
  * - `sleep` after `ssh` and in panel_start commands (servers and watchers may
  *   legitimately pace themselves) is ignored.
- *
- * Covers bash, panel_start, and panel_send tool calls.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { shellText } from "./file-changes.ts";
 
 // ── Patterns ────────────────────────────────────────────────────────────
 
-const GIT_RESTORE_RE = /\bgit\s+restore\b/i;
-const GIT_CHECKOUT_RE = /\bgit\s+checkout\b/i;
-const GIT_STASH_RE = /\bgit\s+stash\b/i;
 const SHELL_COMMAND_SEPARATORS = new Set([";", "&", "&&", "||", "|", "\n", "("]);
 const SHELL_COMMAND_START_KEYWORDS = new Set(["if", "then", "do", "else", "elif", "while", "until"]);
-
-const GREP_NOTE =
-  "Use `rg` (ripgrep) instead of `grep` for content and file search (`rg -n pattern path`, `rg --files -g glob`). " +
-  "It's faster and respects .gitignore. If you really need `grep`, retry the exact same command.";
 
 const SLEEP_NOTE =
   "Do not sleep to wait for builds, servers, panels, or processes. Use the `wait` tool, which returns as soon as " +
@@ -75,17 +47,11 @@ const SLEEP_LIMIT_SECONDS = 6;
 const SLEEP_UNITS: Record<string, number> = { "": 1, s: 1, m: 60, h: 3600, d: 86400 };
 
 const RESTORE_NOTE =
-  "Other agents or the user may have uncommitted work. `git restore` is always blocked.";
-const CHECKOUT_NOTE =
+  "Other agents or the user may have uncommitted work. `git restore` is always blocked; " +
+  "only `git restore --staged` (index only) passes.";
+const ASK_NOTE =
   "Other agents or the user may have uncommitted work. " +
   "Ask the user for permission, then retry the exact same command.";
-const STASH_NOTE =
-  "Other agents or the user may have uncommitted work. " +
-  "Ask the user for permission, then retry the exact same command.";
-
-/** Commands and arguments whose output a trailing `| tail` would hide. */
-const BUILD_COMMAND_RE = /^(?:build|check|test)/;
-const BUILD_ARG_RE = /^(?:build|check|test)(?::\S*)?$/;
 
 /** A redirection word; an empty last group means its target is the next word. */
 const REDIRECTION_RE = /^(?:\d+|&)?(?:>&|<&|>>|>\||<<<|<<|>|<)(.*)$/;
@@ -93,8 +59,8 @@ const REDIRECTION_RE = /^(?:\d+|&)?(?:>&|<&|>>|>\||<<<|<<|>|<)(.*)$/;
 const COMMAND_WRAPPERS = new Set(["command", "env", "exec", "nice", "nohup", "setsid", "stdbuf", "sudo", "time", "timeout"]);
 const WRAPPER_DURATION_RE = /^\d+(?:\.\d+)?[smhd]?$/;
 const SHELLS = new Set(["bash", "dash", "fish", "sh", "zsh"]);
-/** Commands at least this long skip the grep, sleep and pipe-tail lints. */
-const LINT_MAX_COMMAND_LENGTH = 120;
+/** Git options before the subcommand that take the next word as their value. */
+const GIT_VALUE_OPTIONS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace"]);
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
@@ -105,8 +71,6 @@ type ShellToken = {
   type: "word" | "operator";
   /** Text with quotes and escapes removed. */
   text: string;
-  start: number;
-  end: number;
   /** Starts with a quote or escape, so it is literal text rather than a redirection. */
   literalStart: boolean;
 };
@@ -114,15 +78,11 @@ type ShellInvocation = {
   name: string;
   /** Arguments, without redirections. */
   args: string[];
-  redirections: ShellToken[];
-  /** Name, argument, and redirection words in order. */
-  words: ShellToken[];
-  /** Start of the `|` feeding this command, when it is not first in its pipeline. */
-  pipeStart?: number;
   hasSshEarlierInPipeline: boolean;
   /** Inside the body or condition of a while, until, or for loop. */
   inLoop: boolean;
 };
+type GitGuard = "restore" | "checkout" | "stash";
 
 /**
  * Extract the text to check from a tool call event.
@@ -138,23 +98,23 @@ function extractCommand(event: { toolName: string; input: unknown }): string | u
 function tokenizeShell(command: string): ShellToken[] {
   const tokens: ShellToken[] = [];
   let word = "";
-  let wordStart: number | undefined;
+  let inWord = false;
   let literalStart = false;
   let quote: "'" | '"' | undefined;
 
-  const appendWordChar = (char: string, index: number) => {
-    wordStart ??= index;
+  const appendWordChar = (char: string) => {
+    inWord = true;
     word += char;
   };
 
-  const pushWord = (end: number) => {
-    if (word.length > 0) tokens.push({ type: "word", text: word, start: wordStart ?? 0, end, literalStart });
+  const pushWord = () => {
+    if (word.length > 0) tokens.push({ type: "word", text: word, literalStart });
     word = "";
-    wordStart = undefined;
+    inWord = false;
     literalStart = false;
   };
-  const pushOperator = (text: string, start: number) => {
-    tokens.push({ type: "operator", text, start, end: start + text.length, literalStart: false });
+  const pushOperator = (text: string) => {
+    tokens.push({ type: "operator", text, literalStart: false });
   };
 
   for (let i = 0; i < command.length; i++) {
@@ -162,7 +122,7 @@ function tokenizeShell(command: string): ShellToken[] {
 
     if (quote) {
       if (char === "\\" && quote === '"' && i + 1 < command.length) {
-        appendWordChar(command[i + 1], i);
+        appendWordChar(command[i + 1]);
         i++;
         continue;
       }
@@ -170,63 +130,63 @@ function tokenizeShell(command: string): ShellToken[] {
         quote = undefined;
         continue;
       }
-      appendWordChar(char, i);
+      appendWordChar(char);
       continue;
     }
 
     if (char === "'" || char === '"') {
-      if (wordStart === undefined) literalStart = true;
-      wordStart ??= i;
+      if (!inWord) literalStart = true;
+      inWord = true;
       quote = char;
       continue;
     }
 
     if (char === "\\" && i + 1 < command.length) {
-      if (wordStart === undefined) literalStart = true;
-      appendWordChar(command[i + 1], i);
+      if (!inWord) literalStart = true;
+      appendWordChar(command[i + 1]);
       i++;
       continue;
     }
 
     if (char === "\n") {
-      pushWord(i);
-      pushOperator("\n", i);
+      pushWord();
+      pushOperator("\n");
       continue;
     }
 
     if (/\s/.test(char)) {
-      pushWord(i);
+      pushWord();
       continue;
     }
 
     // `&` within a redirection (`2>&1`, `>&2`, `&>log`) is part of that word.
     if (char === "&" && (/[<>]$/.test(word) || command[i + 1] === ">")) {
-      appendWordChar(char, i);
+      appendWordChar(char);
       continue;
     }
 
     if (char === "|" || char === "&") {
-      pushWord(i);
+      pushWord();
       const next = command[i + 1];
       if (next === char) {
-        pushOperator(`${char}${next}`, i);
+        pushOperator(char + next);
         i++;
       } else {
-        pushOperator(char, i);
+        pushOperator(char);
       }
       continue;
     }
 
     if (char === ";" || char === "(" || char === ")") {
-      pushWord(i);
-      pushOperator(char, i);
+      pushWord();
+      pushOperator(char);
       continue;
     }
 
-    appendWordChar(char, i);
+    appendWordChar(char);
   }
 
-  pushWord(command.length);
+  pushWord();
   return tokens;
 }
 
@@ -238,24 +198,22 @@ function getLocalShellInvocations(command: string): ShellInvocation[] {
   const invocations: ShellInvocation[] = [];
   let expectingCommand = true;
   let currentInvocation: ShellInvocation | undefined;
-  let pipeStart: number | undefined;
   let pipelineHasSsh = false;
   let loopDepth = 0;
   let redirectionTargetPending = false;
 
-  for (const token of tokenizeShell(command)) {
+  // Heredoc bodies are input data, not commands.
+  for (const token of tokenizeShell(shellText(command))) {
     if (token.type === "operator") {
       redirectionTargetPending = false;
       if (token.text === "|") {
         expectingCommand = true;
         currentInvocation = undefined;
-        pipeStart = token.start;
         continue;
       }
       if (SHELL_COMMAND_SEPARATORS.has(token.text)) {
         expectingCommand = true;
         currentInvocation = undefined;
-        pipeStart = undefined;
         pipelineHasSsh = false;
       }
       continue;
@@ -283,15 +241,7 @@ function getLocalShellInvocations(command: string): ShellInvocation[] {
         expectingCommand = false;
         continue;
       }
-      currentInvocation = {
-        name: word,
-        args: [],
-        redirections: [],
-        words: [token],
-        ...(pipeStart !== undefined ? { pipeStart } : {}),
-        hasSshEarlierInPipeline: pipelineHasSsh,
-        inLoop: loopDepth > 0,
-      };
+      currentInvocation = { name: word, args: [], hasSshEarlierInPipeline: pipelineHasSsh, inLoop: loopDepth > 0 };
       invocations.push(currentInvocation);
       expectingCommand = false;
       if (commandBasename(word) === "ssh") pipelineHasSsh = true;
@@ -299,10 +249,8 @@ function getLocalShellInvocations(command: string): ShellInvocation[] {
     }
 
     if (!currentInvocation) continue;
-    currentInvocation.words.push(token);
     const redirection = token.literalStart ? undefined : REDIRECTION_RE.exec(word);
     if (redirectionTargetPending || redirection) {
-      currentInvocation.redirections.push(token);
       redirectionTargetPending = !redirectionTargetPending && redirection?.[1] === "";
     } else {
       currentInvocation.args.push(word);
@@ -315,15 +263,6 @@ function getLocalShellInvocations(command: string): ShellInvocation[] {
 function commandBasename(command: string): string {
   const parts = command.split("/");
   return parts[parts.length - 1] ?? command;
-}
-
-function hasBlockedLocalGrep(command: string): boolean {
-  return getLocalShellInvocations(command).some(
-    (invocation) =>
-      commandBasename(invocation.name) === "grep" &&
-      invocation.pipeStart === undefined &&
-      !invocation.hasSshEarlierInPipeline,
-  );
 }
 
 /** Total duration of `sleep` arguments, or undefined when it cannot be determined statically. */
@@ -372,6 +311,29 @@ function hasBlockedPiLaunch(command: string): boolean {
   });
 }
 
+/** The first guarded git subcommand a local command runs, also inside shell scripts. */
+function guardedGit(command: string): GitGuard | undefined {
+  for (const invocation of getLocalShellInvocations(command)) {
+    const script = shellScript(invocation);
+    const guard = script !== undefined ? guardedGit(script) : gitGuard(unwrappedCommand(invocation));
+    if (guard) return guard;
+  }
+  return undefined;
+}
+
+function gitGuard([executable, ...args]: string[]): GitGuard | undefined {
+  if (commandBasename(executable ?? "") !== "git") return undefined;
+  let index = 0;
+  while (args[index]?.startsWith("-")) index += GIT_VALUE_OPTIONS.has(args[index]) ? 2 : 1;
+  const [subcommand, ...rest] = args.slice(index);
+  if (subcommand === "checkout") return "checkout";
+  if (subcommand === "stash") return rest[0] === "list" || rest[0] === "show" ? undefined : "stash";
+  if (subcommand !== "restore") return undefined;
+  const option = (long: string, short: string) =>
+    rest.some((arg) => arg === long || (/^-[A-Za-z]+$/.test(arg) && arg.includes(short)));
+  return option("--staged", "S") && !option("--worktree", "W") ? undefined : "restore";
+}
+
 function hasBlockedSleep(command: string, inLoop = false): boolean {
   return getLocalShellInvocations(command).some((invocation) => {
     if (invocation.hasSshEarlierInPipeline) return false;
@@ -385,69 +347,17 @@ function hasBlockedSleep(command: string, inLoop = false): boolean {
   });
 }
 
-/** A trailing local `| tail -<n>` hiding the output of a build, check, or test pipeline. */
-function getBlockedLocalPipeTail(command: string): ShellInvocation | undefined {
-  const invocations = getLocalShellInvocations(command);
-  const tail = invocations.at(-1);
-  if (!tail || commandBasename(tail.name) !== "tail" || tail.pipeStart === undefined || tail.hasSshEarlierInPipeline) return undefined;
-  if (!tail.args.some((arg) => arg.startsWith("-"))) return undefined;
-
-  let first = invocations.length - 1;
-  while (first > 0 && invocations[first].pipeStart !== undefined) first--;
-  const feeding = invocations.slice(first, -1);
-  const builds = feeding.some((invocation) =>
-    BUILD_COMMAND_RE.test(commandBasename(invocation.name)) || invocation.args.some((arg) => BUILD_ARG_RE.test(arg)));
-  return builds ? tail : undefined;
-}
-
-/** `command` without its trailing `| tail …` segment, keeping the tail's redirections. */
-function withoutPipeTail(command: string, tail: ShellInvocation): string {
-  return [
-    command.slice(0, tail.pipeStart).trimEnd(),
-    ...tail.redirections.map((token) => command.slice(token.start, token.end)),
-    command.slice(tail.words.at(-1)!.end).trim(),
-  ].filter(Boolean).join(" ");
-}
-
-function blockRestore(toolName: string, command: string) {
-  return {
-    block: true,
-    reason:
-      `Blocked: \`git restore\` in ${toolName} command: ${command}. ${RESTORE_NOTE}`,
-  };
-}
-
-function warnCheckout(toolName: string, command: string) {
-  return {
-    block: true,
-    reason:
-      `Blocked (first attempt): \`git checkout\` in ${toolName} command: ${command}. ${CHECKOUT_NOTE}`,
-  };
-}
-
-function warnStash(toolName: string, command: string) {
-  return {
-    block: true,
-    reason:
-      `Blocked (first attempt): \`git stash\` in ${toolName} command: ${command}. ${STASH_NOTE}`,
-  };
-}
-
 // ── Extension ───────────────────────────────────────────────────────────
 
 export default function (pi: ExtensionAPI) {
-  // Track checkout commands that have been warned once.
-  // Key: the exact command string. Cleared each turn so the agent
-  // must re-earn permission for new checkout commands.
-  const warnedCheckouts = new Set<string>();
-  const warnedStashes = new Set<string>();
-  const warnedGreps = new Set<string>();
-  let warnedPipeTail = false;
+  // Checkout and stash commands blocked once. Kept for the session: approval usually
+  // arrives in the user's next prompt, and the retry must pass then.
+  const warned = new Set<string>();
   let enabled = true;
 
   // ── Toggle command ──────────────────────────────────────────────────
   pi.registerCommand("exec-lints", {
-    description: "Toggle exec-lints on/off (git and Pi launch guards, grep, pipe-tail and sleep lints)",
+    description: "Toggle exec-lints on/off (git and Pi launch guards, sleep lint)",
     handler: async (_args, ctx) => {
       enabled = !enabled;
       if (ctx.hasUI) {
@@ -456,37 +366,18 @@ export default function (pi: ExtensionAPI) {
     },
   });
 
-  // Reset at each new turn so stale approvals don't carry over.
-  pi.on("turn_start", async () => {
-    warnedCheckouts.clear();
-    warnedStashes.clear();
-    warnedGreps.clear();
-    warnedPipeTail = false;
-  });
-
   pi.on("tool_call", async (event) => {
     if (!enabled) return undefined;
     const command = extractCommand(event);
     if (command == null) return undefined;
-    const linted = command.length < LINT_MAX_COMMAND_LENGTH;
 
-    // Pi launches — always block, regardless of command length or earlier attempts.
+    // Pi launches — always block, regardless of earlier attempts.
     if (hasBlockedPiLaunch(command)) {
       return { block: true, reason: `Blocked Pi launch in ${event.toolName}. ${PI_LAUNCH_NOTE}` };
     }
 
-    // grep command — block the first standalone local bash invocation, use rg instead
-    if (linted && event.toolName === "bash" && !warnedGreps.has(command) && hasBlockedLocalGrep(command)) {
-      warnedGreps.add(command);
-      return {
-        block: true,
-        reason:
-          `Blocked (first attempt): \`grep\` in bash command: ${command}. ${GREP_NOTE}`,
-      };
-    }
-
     // sleep — always block in commands the agent waits on; panel_start commands run on their own.
-    if (linted && event.toolName !== "panel_start" && hasBlockedSleep(command)) {
+    if (event.toolName !== "panel_start" && hasBlockedSleep(command)) {
       return {
         block: true,
         reason: `Blocked: \`sleep\` in ${event.toolName} command: ${command}. ${SLEEP_NOTE}`,
@@ -496,9 +387,8 @@ export default function (pi: ExtensionAPI) {
     // Optional Rust formatter lint. Uncomment to re-enable.
     /*
     if (
-      linted &&
-      (/(?:^|[;&|\n]\s*)cargo\s+fmt\b/.test(command) ||
-        /(?:^|[;&|\n]\s*)rustfmt\b/.test(command))
+      /(?:^|[;&|\n]\s*)cargo\s+fmt\b/.test(command) ||
+      /(?:^|[;&|\n]\s*)rustfmt\b/.test(command)
     ) {
       return {
         block: true,
@@ -510,40 +400,15 @@ export default function (pi: ExtensionAPI) {
     }
     */
 
-    // git restore — always block
-    if (GIT_RESTORE_RE.test(command)) {
-      return blockRestore(event.toolName, command);
+    const git = guardedGit(command);
+    if (git === "restore") {
+      return { block: true, reason: `Blocked: \`git restore\` in ${event.toolName} command: ${command}. ${RESTORE_NOTE}` };
     }
-
-    // git checkout — block first attempt, allow retry
-    if (GIT_CHECKOUT_RE.test(command)) {
-      if (warnedCheckouts.has(command)) {
-        // Second attempt — let it through
-        return undefined;
-      }
-      warnedCheckouts.add(command);
-      return warnCheckout(event.toolName, command);
-    }
-
-    // git stash — block first attempt, allow retry
-    if (GIT_STASH_RE.test(command)) {
-      if (warnedStashes.has(command)) {
-        // Second attempt — let it through
-        return undefined;
-      }
-      warnedStashes.add(command);
-      return warnStash(event.toolName, command);
-    }
-
-    // pipe tail lint — block the first attempt, allow a retry
-    const tail = linted ? getBlockedLocalPipeTail(command) : undefined;
-    if (tail && !warnedPipeTail) {
-      warnedPipeTail = true;
+    if (git && !warned.has(command)) {
+      warned.add(command);
       return {
         block: true,
-        reason:
-          `Blocked: trailing \`| tail\` hides build output in ${event.toolName} command: ${command}. ` +
-          `Re-run without the pipe tail: \`${withoutPipeTail(command, tail)}\``,
+        reason: `Blocked (first attempt): \`git ${git}\` in ${event.toolName} command: ${command}. ${ASK_NOTE}`,
       };
     }
 
