@@ -60,7 +60,7 @@ const outputSchema = Type.Object({
 type Output = Static<typeof outputSchema>;
 type Params = { task: string; fresh?: boolean; resume?: string; folder?: string; on?: string; rank?: number };
 
-const DESCRIPTION = "Run part of the task in a worker. It starts from this conversation, so give a brief goal; with fresh, it starts from the folder's project instructions instead, so give a complete brief. Pass resume to continue a stopped worker.";
+const DESCRIPTION = "Run part of the task in a worker. It starts from this conversation, so give a brief goal; with fresh, it starts from the folder's project instructions instead, so give a complete brief. Pass resume to continue a stopped worker. Messages sent to the caller reach it only after do returns, so workers return blockers and questions in their result.";
 const GUIDELINE = "Prefer do for non-trivial investigation, verification, review, and implementation within the current task. Give a brief goal; use fresh only occasionally for large, fully specified standalone assignments. Handle trivial work directly.";
 const CONCURRENCY = "Batch independent do calls; they run concurrently. Wait for results before dependent reads, edits, or checks. Workers share files, not each other's conversation.";
 

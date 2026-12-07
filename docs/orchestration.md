@@ -70,6 +70,9 @@ worker's first request extends the parent's and can reuse its prompt cache.
   `blocked`), a quota retry time, and a preview of what the worker added to its
   session. A terminal that ends without a result fails the call with the
   worker's last reply from its session file. Cancellation ends the terminal.
+  Messages sent to the parent's terminal (`hc send`) wait until the `do` call
+  returns, so the description tells callers that workers return blockers and
+  questions in their result.
 - **Recovery.** Every start appends a `phi:worker` entry to the parent's branch;
   `do({resume: "<name>", task})` reopens that session with its model and machine
   and a new request (refused while that worker still runs). Failures name the

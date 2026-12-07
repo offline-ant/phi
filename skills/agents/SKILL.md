@@ -1,6 +1,6 @@
 ---
 name: agents
-description: Other Pi agents and conversations - read, wait for or message live agents in hc terminals; find and reopen saved sessions.
+description: Other Pi agents and conversations - read, wait for or message live agents in hc terminals; find and reopen saved sessions. Start your own workers with do, not this skill.
 ---
 
 # Other agents and conversations
@@ -9,6 +9,11 @@ Every live agent is an hc terminal: here (`t7`) or on an added machine
 (`pc/t7`). Use the `hc` CLI through bash; add `--json` for machine-readable
 output. Your own terminal is `$HC_TERMINAL_ID`. Your own workers are not peers:
 they report through their `do` results.
+
+As a worker (`labels.phi == "worker"`), your parent is the terminal in your
+`labels["phi.parent"]`; sibling workers are the other workers with that
+`phi.parent`. A parent that waits in `do` reads messages only after that call
+returns: return blockers and questions for it in your result.
 
 ## Live agents
 
@@ -55,7 +60,7 @@ Its screen plus that much history, as text. While it works, only the screen
 comes back (`why: working`). Quote what it concluded; do not paraphrase a
 screen you did not read.
 
-### Prompt, switch model: only when the user asks
+### Prompt, switch model
 
 ```bash
 hc send <address> "message text" --if idle --wait --timeout 600 --json
@@ -72,8 +77,8 @@ any retry. From an agent's terminal, `hc send` wraps the text in an
 `<hc from="…">` tag; a shell (not a Pi) rejects that, so send shell commands with
 `env -u HC_TERMINAL_ID -u HC_TERMINAL_SOCKET hc send …`.
 
-Switch a model only when the peer is idle, with the exact `provider/model` the
-user named, then confirm it with `hc read`.
+Switch a model only when the user asks, while the peer is idle, with the exact
+`provider/model` the user named, then confirm it with `hc read`.
 
 ## Saved conversations
 
@@ -111,6 +116,6 @@ own path for a session saved on another hc machine (`hc machine ls`).
 
 - Kill, interrupt, restart or remove another agent's terminal, or answer its
   dialogs, unless the user explicitly asks.
-- Prompt a peer or switch its model without the user's request, or target your
-  own terminal.
+- Prompt an agent without the user's or your task's request, switch its model
+  without the user's request, or target your own terminal.
 - Treat a wait timeout as the peer having finished.
