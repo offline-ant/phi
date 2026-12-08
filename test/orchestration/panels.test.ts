@@ -63,7 +63,7 @@ test("panels run a marked shell: send returns a command's output and status, wai
     assert.deepEqual([run.parent, run.outlive_parent, run.rm, run.labels.phi, run.labels["phi.name"]], ["t1", false, false, "panel", "sh"]);
     await assert.rejects(tool("panel_start", { name: "sh", command: "true" }), /already exists/);
 
-    const idle = await tool("wait", { panel: "sh", timeoutSeconds: 10 });
+    const idle = await tool("wait", { panel: "sh", timeout: 10 });
     assert.ok(["idle", "prompt"].includes(idle.structuredContent.state), idle.content[0].text);
 
     const sent = await tool("panel_send", { name: "sh", text: "echo one; echo two; false" });
@@ -73,7 +73,7 @@ test("panels run a marked shell: send returns a command's output and status, wai
 
     const running = await tool("panel_send", { name: "sh", text: "sleep 2.5; echo late" });
     assert.equal(running.structuredContent.state, "running", "longer than the follow window");
-    const waited = await tool("wait", { panel: "sh", match: "^late$", timeoutSeconds: 10 });
+    const waited = await tool("wait", { panel: "sh", match: "^late$", timeout: 10 });
     assert.equal(waited.structuredContent.state, "matched");
 
     const read = await tool("panel_read", { name: "sh", lines: 50 });
@@ -111,7 +111,7 @@ test("unmarked input warns once per panel and program; an agent panel needs no m
     // hc reports status and finished turns for agents such as Pi.
     const record = fake.terminals.get("t2")!.record;
     Object.assign(record, { status: { app: "pi", state: "idle" }, turn: 3 });
-    assert.equal((await tool("wait", { panel: "agent", timeoutSeconds: 5 })).structuredContent.state, "turn", "an idle agent answers at once");
+    assert.equal((await tool("wait", { panel: "agent", timeout: 5 })).structuredContent.state, "turn", "an idle agent answers at once");
 
     const sent = await tool("panel_send", { name: "agent", text: "review it" });
     assert.equal(sent.structuredContent.warning, undefined, sent.content[0].text);
@@ -120,7 +120,7 @@ test("unmarked input warns once per panel and program; an agent panel needs no m
 
     record.status = { app: "pi", state: "working" };
     setTimeout(() => Object.assign(record, { status: { app: "pi", state: "done" }, turn: 4 }), 300);
-    const waited = await tool("wait", { panel: "agent", timeoutSeconds: 15 });
+    const waited = await tool("wait", { panel: "agent", timeout: 15 });
     assert.equal(waited.structuredContent.state, "turn", waited.content[0].text);
     assert.match(waited.content[0].text, /turn ended \(done\)/);
   });
@@ -145,7 +145,7 @@ test("a remote session's panel runs its command on the SSH host, in a remote fol
     assert.deepEqual([started.structuredContent.cwd, started.structuredContent.remote], [`${project}/sub`, `box:${project}/sub/`]);
     const run = hc.calls.find((call) => call.method === "terminal.run")!.params;
     assert.equal(run.cwd, local, "the local terminal starts in this session's directory");
-    assert.equal((await tool("wait", { panel: "rem", timeoutSeconds: 10 })).structuredContent.state, "exited");
+    assert.equal((await tool("wait", { panel: "rem", timeout: 10 })).structuredContent.state, "exited");
     const read = await tool("panel_read", { name: "rem" });
     assert.match(read.structuredContent.output, new RegExp(`${project}/sub`));
     assert.ok(stub.scripts().some(({ destination, script }) => destination === "box" && script.includes("exec bash -l -c 'pwd'")));
@@ -164,7 +164,7 @@ test("an exited panel refuses input and reports its exit code", { timeout: 20_00
   const tool = (name: string, params: unknown) => pi.state.tools.get(name).execute("id", params, undefined, undefined, ctx);
   await withEnv({ HC_TERMINAL_ID: "t1", HC_TERMINAL_SOCKET: hc.socket }, async () => {
     await tool("panel_start", { name: "job", command: "echo working; exit 3" });
-    const waited = await tool("wait", { panel: "job", timeoutSeconds: 10 });
+    const waited = await tool("wait", { panel: "job", timeout: 10 });
     assert.equal(waited.structuredContent.state, "exited");
     assert.equal(waited.structuredContent.exit_code, 3);
     await assert.rejects(tool("panel_send", { name: "job", text: "x" }), /exited with status 3/);

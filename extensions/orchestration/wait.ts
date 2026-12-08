@@ -51,7 +51,7 @@ export default function waitTool(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "wait",
     label: "Wait",
-    description: "Wait until a panel, log file, or process is ready instead of sleeping. Returns at the first of: a line matching `match` (JavaScript regex) in new output; a panel's shell or gdb returning to its prompt; an agent in a panel (one hc reports status for, such as Pi) ending the turn panel_send started; the panel's or pid's process exiting; or timeoutSeconds. "
+    description: "Wait until a panel, log file, or process is ready instead of sleeping. Returns at the first of: a line matching `match` (JavaScript regex) in new output; a panel's shell or gdb returning to its prompt; an agent in a panel (one hc reports status for, such as Pi) ending the turn panel_send started; the panel's or pid's process exiting; or `timeout` seconds. "
       + "Returns the new output and the outcome; a timeout is a result, not an error. A panel already idle at its prompt answers at once. "
       + "For a panel, new output is what no earlier panel_send or wait result returned. "
       + "A shell or gdb in a panel is seen back at its prompt only through OSC 133 marks (see panel_start). "
@@ -63,7 +63,7 @@ export default function waitTool(pi: ExtensionAPI): void {
       file: Type.Optional(Type.String({ description: "Log file on this machine to follow." })),
       pid: Type.Optional(Type.Integer({ minimum: 1, description: "Process on this machine to wait for." })),
       match: Type.Optional(Type.String({ minLength: 1, description: "JavaScript regular expression tested against each new output line." })),
-      timeoutSeconds: Type.Integer({ minimum: 1, maximum: MAX_TIMEOUT_SECONDS, description: "Upper bound, not an expected duration." }),
+      timeout: Type.Integer({ minimum: 1, maximum: MAX_TIMEOUT_SECONDS, description: "Seconds; an upper bound, not an expected duration." }),
     }),
     outputSchema: Type.Object({
       output: Type.String({ description: "Output no earlier result returned." }),
@@ -85,7 +85,7 @@ export default function waitTool(pi: ExtensionAPI): void {
       try { regex = params.match === undefined ? undefined : new RegExp(params.match); }
       catch (error) { throw new Error(`Invalid match regex: ${error instanceof Error ? error.message : String(error)}`); }
       const startedAt = Date.now();
-      const deadline = startedAt + params.timeoutSeconds * 1000;
+      const deadline = startedAt + params.timeout * 1000;
       let source: string;
       let panel: Panel | undefined;
       let hc: ReturnType<typeof requireHc>["hc"] | undefined;

@@ -36,8 +36,8 @@ const SHELL_COMMAND_START_KEYWORDS = new Set(["if", "then", "do", "else", "elif"
 
 const SLEEP_NOTE =
   "Do not sleep to wait for builds, servers, panels, or processes. Use the `wait` tool, which returns as soon as " +
-  "something is ready: wait({panel, match?, timeoutSeconds}) for panel output, its shell prompt, or exit; " +
-  "wait({file, match, timeoutSeconds}) for a log line; wait({pid, timeoutSeconds}) for a process. " +
+  "something is ready: wait({panel, match?, timeout}) for panel output, its shell prompt, or exit; " +
+  "wait({file, match, timeout}) for a log line; wait({pid, timeout}) for a process. " +
   "Start long-running commands with panel_start, or run them in bash with output to a log file.";
 const PI_LAUNCH_NOTE =
   "Direct ephemeral or print-mode Pi launches (`--no-session`, `-p`, `--print`) are not allowed. " +

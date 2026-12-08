@@ -109,9 +109,9 @@ finished-turn count (label `phi.turn`), and `wait` returns when a later turn end
 or the agent blocks. Input reaching another unmarked program returns a warning,
 also as a notification, once per panel and program.
 
-`wait({panel|file|pid, match?, timeoutSeconds})` returns at a matching line, a
+`wait({panel|file|pid, match?, timeout})` returns at a matching line, a
 panel's prompt, the end of a panel agent's turn, an exit (with hc's exit code), or the timeout (a result, not an
-error). `file` and `pid` are on this machine.
+error). `timeout` is in seconds. `file` and `pid` are on this machine.
 
 ## Forks
 
