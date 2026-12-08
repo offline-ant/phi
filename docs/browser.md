@@ -241,6 +241,8 @@ untrusted-content notice. Codemode scripts receive `structuredContent`:
   extracted text. Use `web_snapshot_read` with `format: "screenshot"` to view the rendered
   page if the screenshot was saved; it is not the original image file. An image
   the browser cannot render returns an error, not a request for intervention.
+  A page that does not load returns an error with the browser's error code;
+  certificate errors still ask for intervention.
   A direct PDF response on the browser backend returns text with 1-based physical
   page headings. Its snapshot contains the original PDF for offline page rendering.
   See [PDF documents](#pdf-documents).

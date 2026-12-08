@@ -118,6 +118,36 @@ test("web_fetch snapshots standalone images without requesting intervention", as
   }
 });
 
+test("web_fetch fails at once with the cause when the browser shows its error page", async t => {
+  const base = await fixtureServer(t, (_req, res) => { res.writeHead(502); res.end(); });
+  // A port that was just free refuses connections.
+  const closed = await new Promise<string>(resolve => {
+    const server = http.createServer().listen(0, "127.0.0.1", () => {
+      const address = server.address() as { port: number };
+      server.close(() => resolve(`http://127.0.0.1:${address.port}/`));
+    });
+  });
+  for (const browser of ["chromium", "firefox"] as const) {
+    await t.test(browser, async t => {
+      const root = await isolateBrokers(t);
+      const client = new BrowserClient({ source: { browser, profileDir: path.join(root, browser), headless: true }, session: "error-fixture", idleMs: 300 });
+      let attention = 0;
+      const web = createWebTools({ browser: () => client, settings: { backend: "browser" }, onAttention: async () => { attention++; return false; } });
+      const fetch = (url: string) => web.tools[1].execute("fetch", { url }, AbortSignal.timeout(8_000), undefined, {} as ExtensionToolContext);
+      try {
+        const refused = browser === "chromium" ? "ERR_CONNECTION_REFUSED" : "connectionFailure";
+        await assert.rejects(fetch(closed), new RegExp(`^Error: Could not load ${closed.replaceAll(".", "\\.")}: ${refused}\\. Research tab `));
+        // Chromium replaces an empty error response with its error page; Firefox shows the empty page.
+        if (browser === "chromium") await assert.rejects(fetch(`${base}/gateway`), /^Error: Could not load http:\/\/127\.0\.0\.1:\d+\/gateway: HTTP ERROR 502\./);
+        assert.equal(attention, 0);
+      } finally {
+        await web.close();
+        await client.close();
+      }
+    });
+  }
+});
+
 test("real browser DOM extraction preserves shadow code, links, lists, tables, and engine snippets", async t => {
   const root = await mkdtemp(path.join(tmpdir(), "pi-browser-web-fixture-"));
   const html = `<!doctype html><title>Fixture article</title><nav>Navigation junk</nav><main><h1>Fixture article</h1><p>Read <a href="/reference">the reference</a>.</p><ul><li>First</li><li>Second</li></ul><table><tr><th>Name</th><th>Value</th></tr><tr><td>A</td><td>42</td></tr></table><fixture-code><span slot="label">Slotted label</span></fixture-code><script>customElements.define('fixture-code',class extends HTMLElement{constructor(){super();this.attachShadow({mode:'open'}).innerHTML='<style>pre{color:black}</style><slot name="label"></slot><pre><code class="language-js">const n = 42;\\n\\nconsole.log(n);</code></pre>'.replaceAll('\\\\n','\\n');}});</script><iframe srcdoc="<p>Embedded excluded</p>"></iframe><p hidden>Hidden secret</p></main>`;

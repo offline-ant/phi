@@ -12,6 +12,8 @@ export interface PageInspection {
   ready: boolean;
   attention?: string;
   unsupported?: string;
+  /** Error code of the browser's error page, such as `HTTP ERROR 502`. */
+  loadError?: string;
   noResults: boolean;
   results: SearchResult[];
   markdown: string;
@@ -243,6 +245,12 @@ function observePage(kind: "search" | "fetch", engine: "duckduckgo" | "bing" | "
     result.attention = "This page requires sign-in. Sign in manually in the research browser, then Continue.";
   }
   if (result.attention) return finish();
+  // Error pages other than certificate errors; Firefox shows its error page's address only in documentURI.
+  if (/^(?:chrome-error:|about:neterror)/.test(document.documentURI)) {
+    const code = document.querySelector(".error-code")?.textContent?.trim();
+    result.loadError = code || new URL(document.documentURI).searchParams.get("e") || "error page";
+    return finish();
+  }
   if (document.contentType === "application/pdf" || elements.some(node => matches(node, 'embed[type="application/pdf"]'))) {
     result.unsupported = "PDF viewer content is not extracted as HTML. No original PDF was captured; fetch the direct PDF URL in a new web_fetch call.";
     return finish();

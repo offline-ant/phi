@@ -200,6 +200,11 @@ export class BrowserResearch {
           await waitForUser(snapshot.attention, snapshot.url);
           continue;
         }
+        if (snapshot.loadError) {
+          // A retry must navigate again, not resume this tab.
+          this.pending.delete(key);
+          throw new Error(`Could not load ${kind === "fetch" ? value : this.searchUrl(value)}: ${snapshot.loadError}. Research tab ${tab.name}.`);
+        }
         if (snapshot.unsupported) {
           this.pending.delete(key);
           throw new Error(`${snapshot.unsupported} Research tab ${tab.name}: ${snapshot.url}`);
