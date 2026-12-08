@@ -187,7 +187,7 @@ Each session runs one of two interfaces, recorded on its branch as
   tool list, rules and docs sections. Project context, skills, cwd and named
   sections stay. `code` is Pi's codemode under its own name, with a shorter
   description of its own that lists the callable tools by script name
-  (`panel_start`) and says `describeTool(name)` returns a tool's declaration; `describeTool()` shows a tool's
+  (`panel_start`) and those that return objects; `describeTool()` shows a tool's
   description without its prompt guidelines, which are rules for the full
   interface; a nested result with `terminate` (`self_compact`) ends the run
   after a script that did not fail. Every other active tool stays callable

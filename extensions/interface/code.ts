@@ -14,8 +14,8 @@ import {
 const DESCRIPTION = [
   "Run JavaScript in a QuickJS sandbox. The input is raw source, run as an async function body (top-level await and return work); there is no Node, file system, network or timers.",
   "- `await tools.<name>(args)` runs a tool. It resolves to a string, or to an object when the tool declares one (also on failure, so check its fields); otherwise a failure rejects with an Error. Calls still running when the script ends are cancelled.",
-  "- `return`, `text()`, `console.log()` and `image()` add output. `store(key, value)` and `load(key)` keep JSON values across calls. An optional first line `// @options: {\"max_output_tokens\": 10000, \"timeout_ms\": 60000}` sets limits.",
-  `- \`await describeTool(name)\` returns a tool's description and TypeScript declaration. \`models\` runs classifiers and image models (${join(getDocsPath(), "codemode.md")}).`,
+  "- `return`, `text()`, `console.log()` and `image()` add output. `image(await tools.read({path}))` shows an image file. `store(key, value)` and `load(key)` keep JSON values across calls. An optional first line `// @options: {\"max_output_tokens\": 10000, \"timeout_ms\": 60000}` sets limits.",
+  `- \`await describeTool(name)\` returns a tool's docs as a string. \`models\` runs classifiers and image models (${join(getDocsPath(), "codemode.md")}).`,
 ].join("\n");
 
 /**
@@ -67,9 +67,16 @@ function present(tool: ToolDefinition): ToolDefinition {
 function presentLoadout(loadout: ToolLoadout): ToolLoadoutChanges {
   // Script tools are model-only, so neither code nor codemode is callable.
   // Listed as scripts call them: an MCP tool `dev-search` is `tools.dev_search` (`tools.dev-search` is a subtraction).
-  const names = loadout.callable.filter((tool) => loadout.getExposure(tool.name) !== "deferred").map((tool) => scriptName(tool.name));
+  const listed = loadout.callable.filter((tool) => loadout.getExposure(tool.name) !== "deferred");
+  const names = listed.map((tool) => scriptName(tool.name));
+  // outputSchema is JSON Schema, typed only as object.
+  const objects = listed.filter((tool) => (tool.outputSchema as { type?: unknown } | undefined)?.type === "object").map((tool) => scriptName(tool.name));
   const deferred = loadout.registered.some((tool) => loadout.getExposure(tool.name) === "deferred");
-  const listing = `Tools: ${names.join(", ")}.${deferred ? " `await searchTools(query)` finds MCP tools, which are not listed." : ""}`;
+  const listing = [
+    `Tools: ${names.join(", ")}.`,
+    ...(objects.length ? [`Return objects: ${objects.join(", ")}.`] : []),
+    ...(deferred ? ["`await searchTools(query)` finds MCP tools, which are not listed."] : []),
+  ].join(" ");
   return {
     descriptions: { [CODE_TOOL]: `${DESCRIPTION}\n\n${listing}` },
     // Model-only tools are not callable, so hiding them removes them.

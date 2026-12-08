@@ -110,6 +110,8 @@ test("a new session is minimal: bash and code, the short preamble, and descripti
   const code = tools.get("code")!;
   assert.match(code.description, /Tools: .*\bdo\b/);
   assert.match(code.description, /\bdev_search\b/, "tools are listed by their script names");
+  assert.match(code.description, /Return objects: [^.]*\bbash\b/, "an output schema of type object is named");
+  assert.doesNotMatch(code.description, /Return objects:[^.]*\bdo\b/, "a tool without an output schema resolves to text");
   assert.doesNotMatch(code.description, /codemode,|Nested tools:/);
 
   const result = JSON.stringify(second!.messages.find((message) => message.role === "toolResult"));
