@@ -13,7 +13,7 @@ speaker and notifications to every machine its hc core reaches.
 | Browser | `browser`, `web_fetch`, `web_search`, `web_snapshot_read` on Chromium or Firefox, session-owned named tabs, shared browser profiles, snapshots | [docs/browser.md](docs/browser.md) |
 | Sound | dictation, `/speak` and the `speak` tool, `pi-sound` | [docs/sound.md](docs/sound.md) |
 | Desktop | `phi share`, `phi app`, `phi install-app`; the Herdr app layout with the usage chip and the dictation button | [docs/desktop.md](docs/desktop.md), [herdr-app/README.md](herdr-app/README.md) |
-| Skills | `agents` (other live agents through hc; find and reopen saved conversations); `tighten-prose` (removable words per paragraph from a cheap model, a sentence-rhythm plot, and how to decide cuts and pacing with the author) | `skills/` |
+| Skills | `agents` (other live agents through hc; find and reopen saved conversations); `tighten-prose` (removable words per paragraph from a cheap model, a sentence-rhythm plot, and how to decide cuts and pacing with the author); `skill-use` (apply skills from the unloaded collection in `/home/devops/Projects/skills`: search, fetch, worker review, one or two worker runs, then reflect and reorganize) | `skills/` |
 
 ## Install (agents' user)
 
