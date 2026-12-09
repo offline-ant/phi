@@ -5,10 +5,11 @@ description: Apply third-party agent skills, prompts and articles from rs's skil
 
 # Use the skill collection
 
-The collection at `/home/devops/Projects/skills` is a git repository of
-third-party skills and articles. Pi does not load them; this skill is the only
-way in. Each use improves the collection: what helped, what misled, and how
-rs wants things.
+The collection at `/home/devops/Projects/skills` (private `rs/skills` on
+code.roelof.solar, remote `origin`) is a git repository of third-party
+skills and articles, and rs's own prompts. Pi does not load them; this skill
+is the only way in. Each use improves the collection: what helped, what
+misled, and how rs wants things.
 
 The collection stays small. A skill earns its place only with rules a capable
 agent would not apply unprompted. Common knowledge (Nielsen, WCAG basics, "be
@@ -57,9 +58,8 @@ answer.
 Search with several term sets: the complaint's words, their synonyms and the
 area (`search explain label hint helper verbose clutter noise`). For each
 top hit, read `## Value` in its `LOCAL.md`, then only the parts it names (all
-of an unreviewed skill). Also `rg` rs's own prompts, which the README lists under its local
-prompts. A skill is relevant only when it addresses the complaint itself,
-not just the area. Name the best one, or none.
+of an unreviewed skill). A skill is relevant only when it addresses the
+complaint itself, not just the area. Name the best one, or none.
 
 ## 3. Flip the coin
 
@@ -160,7 +160,7 @@ Always, after the task:
   goes to that project's documents instead.
 - When a step of this process wasted effort or missed something, edit this
   `SKILL.md` and commit it in phi.
-- Run `check`, then commit the collection.
+- Run `check`, then commit the collection and push it.
 
 Report to rs: what changed in the target, which skill or source helped, how
 the runs compared, and what you updated in the collection and process.
