@@ -11,7 +11,7 @@ import { runWorker } from "../../extensions/orchestration/runner.ts";
 import { localMachine } from "../../extensions/orchestration/machine.ts";
 import { forkHere } from "../../extensions/orchestration/fork.ts";
 import { hcClient } from "../../lib/hc.ts";
-import { fakeContext, fakeHc, fakePi, tempDir, terminalRecord, withEnv, type FakeHc } from "./fakes.ts";
+import { fakeContext, fakeHc, FakeHcError, fakePi, tempDir, terminalRecord, withEnv, type FakeHc } from "./fakes.ts";
 import { installSshStub, setSessionRemote } from "./ssh-stub.ts";
 
 /** hc fakes where each started terminal is a worker that answers through `behave`. */
@@ -209,6 +209,26 @@ test("a worker that exits without a result fails with its last reply; cancellati
   setTimeout(() => controller.abort(new Error("stop")), 300);
   await assert.rejects(run(controller.signal), /aborted/);
   assert.ok(hc.calls.some((call) => call.method === "terminal.kill"), "the worker's terminal was ended");
+});
+
+test("a worker survives terminal reads a busy hc fails, and fails once hc stays unreadable", async (t) => {
+  const dir = tempDir();
+  const sessionFile = `${dir}/s.jsonl`;
+  fs.writeFileSync(sessionFile, "");
+  const busy = () => { throw new FakeHcError("unavailable", "registry persistence timed out; the operation may already have completed"); };
+  const finishing = workerHc(() => ({ result: "done anyway" }));
+  const hc = await fakeHc({ ...finishing.handlers, "terminal.get": busy });
+  t.after(() => hc.close());
+  const run = (hcOutageMs?: number) => {
+    const artifactDir = tempDir("phi-worker-");
+    fs.writeFileSync(artifact(artifactDir, "request.json"), JSON.stringify({ id: "r", prompt: "p", tools: [], model: { provider: "fx", id: "one" }, thinkingLevel: "off" }));
+    return runWorker({ hc: hcClient(hc.socket), parent: "t1", machine: localMachine, id: "r", name: "do-x", title: "x", cwd: dir, sessionFile, args: [], env: {}, artifactDir, prompt: "p" }, { hcOutageMs });
+  };
+  assert.equal((await run()).result, "done anyway");
+  assert.ok(hc.calls.some((call) => call.method === "terminal.get"), "the worker's state was read and failed");
+
+  Object.assign(hc.handlers, workerHc(() => "hang").handlers, { "terminal.get": busy });
+  await assert.rejects(run(1), /hc could not report worker do-x's terminal t\d+ for \d+ s: registry persistence timed out/);
 });
 
 test("worker tools refuse undeclared arguments, folder without fresh, and resume with rank or fresh", async () => {

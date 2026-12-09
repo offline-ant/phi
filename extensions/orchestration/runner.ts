@@ -12,6 +12,8 @@ const RESULT_POLL_MS = 1000;
 const STATE_POLL_MS = 2000;
 const PROGRESS_MS = 5000;
 const RUN_TIMEOUT_MS = 30_000;
+/** How long the terminal's state may stay unreadable before the worker counts as lost. */
+const HC_OUTAGE_MS = 120_000;
 const PREVIEW_LINES = 12;
 const PREVIEW_BYTES = 8192;
 const TAIL_BYTES = 256 * 1024;
@@ -142,10 +144,13 @@ async function sessionTail(machine: Machine, file: string, from: number, signal?
   return (await machine.readRange(file, Math.max(from, size - TAIL_BYTES), size, signal)).toString("utf8");
 }
 
-/** Start the worker and wait for its result. Throws on cancellation and on an exit without a result. */
-export async function runWorker(run: WorkerRun, options: { signal?: AbortSignal; onUpdate?: AgentToolUpdateCallback<WorkerProgress> }): Promise<WorkerResult> {
+/**
+ * Start the worker and wait for its result. Throws on cancellation, on an exit without a result, and
+ * when hc cannot report the terminal's state for `hcOutageMs`.
+ */
+export async function runWorker(run: WorkerRun, options: { signal?: AbortSignal; onUpdate?: AgentToolUpdateCallback<WorkerProgress>; hcOutageMs?: number }): Promise<WorkerResult> {
   const { hc, machine } = run;
-  const { signal } = options;
+  const { signal, hcOutageMs = HC_OUTAGE_MS } = options;
   const startedAt = Date.now();
   const sessionStart = await machine.size(run.sessionFile, signal) ?? 0;
   const progress = (status: string, text: string, terminal?: string, retryAt?: number): void => options.onUpdate?.({
@@ -169,6 +174,7 @@ export async function runWorker(run: WorkerRun, options: { signal?: AbortSignal;
   try {
     let lastState = 0;
     let lastProgress = Date.now();
+    let failingSince: number | undefined;
     for (;;) {
       signal?.throwIfAborted();
       const read = await readResult();
@@ -177,8 +183,21 @@ export async function runWorker(run: WorkerRun, options: { signal?: AbortSignal;
       let hcState: HcTerminal | undefined;
       if (now - lastState >= STATE_POLL_MS) {
         lastState = now;
-        hcState = await hcTerminal(hc, terminal, signal);
-        if (!hcState || hcState.state === "finished") {
+        const polled = await hcTerminal(hc, terminal, signal)
+          .then((state) => ({ kind: "read", state }) as const, (error: unknown) => ({ kind: "failed", error }) as const);
+        signal?.throwIfAborted();
+        if (polled.kind === "failed") {
+          // A busy core can fail a read (terminal.get waits for its registry write to reach the disk); the worker runs on.
+          failingSince ??= now;
+          if (now - failingSince >= hcOutageMs) {
+            const reason = polled.error instanceof Error ? polled.error.message : String(polled.error);
+            throw new Error(`hc could not report worker ${run.name}'s terminal ${terminal} for ${Math.round((now - failingSince) / 1000)} s: ${reason}`);
+          }
+        } else {
+          failingSince = undefined;
+          hcState = polled.state;
+        }
+        if (polled.kind === "read" && (!hcState || hcState.state === "finished")) {
           ended = true;
           // The worker writes its result before it exits.
           const final = await readResult();

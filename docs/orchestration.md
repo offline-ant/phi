@@ -69,7 +69,10 @@ worker's first request extends the parent's and can reuse its prompt cache.
   publishes progress every five seconds: waiting for you, a dialog (hc status
   `blocked`), a quota retry time, and a preview of what the worker added to its
   session. A terminal that ends without a result fails the call with the
-  worker's last reply from its session file. Cancellation ends the terminal.
+  worker's last reply from its session file. A failed state read does not stop
+  the worker: hc answers `terminal.get` only after its registry write reaches the
+  disk, which a busy disk delays past hc's 10-second limit. The call fails only
+  after two minutes of failed reads. Cancellation ends the terminal.
   Messages sent to the parent's terminal (`hc send`) wait until the `do` call
   returns, so the description tells callers that workers return blockers and
   questions in their result.
