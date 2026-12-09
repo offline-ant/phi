@@ -113,9 +113,11 @@ Codemode scripts may call `ask`.
   before a prompt when it changed. Tools Pi activates itself in between (MCP's
   `codemode` or `tool_search`, tools `tool_search` loads) stay active; selected
   tools that register later become active.
-- The `memory` system-prompt section gives the path of the session's JSONL log
-  and says its folder also contains earlier sessions, so the agent can search
-  them. No section without a session file or under `PI_REMOTE`.
+- The `memory` system-prompt section names the folder of the session's JSONL
+  log, so the agent can search its own and earlier sessions. It names the
+  folder, not the file: a `do` worker's system prompt then equals its parent's,
+  so the worker's first request reuses the parent's prompt cache. No section
+  without a session file or under `PI_REMOTE`.
 - `self_compact({note})`, called alone in its batch at a clean checkpoint, ends
   the run, runs Pi's native compaction (each summary capped at 3,000 words) and
   delivers the note verbatim as the next message, which continues the work. It
