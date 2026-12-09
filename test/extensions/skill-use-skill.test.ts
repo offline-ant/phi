@@ -30,7 +30,7 @@ const README = [
 const COLLECTION = {
   "README.md": README,
   "design/quiet-ui/SKILL.md": "---\nname: quiet-ui\ndescription: Hide helper text in interfaces.\n---\nMove context out of labels.\n",
-  "design/quiet-ui/LOCAL.md": "## Review\n- Verdict: accept\n\n## Uses\n- settings pages: helped\n",
+  "design/quiet-ui/LOCAL.md": "## Review\n- Verdict: accept\n\n## Value\n\nRead SKILL.md.\n\n## Uses\n- settings pages: helped\n",
   "design/colour/SKILL.md": "---\nname: colour\ndescription: Colour.\n---\nInterfaces need contrast. Text labels need contrast too.\n",
   "writing/plain/SKILL.md": "---\nname: plain\ndescription: Plain prose.\n---\nCut words from every text.\n",
 };
@@ -53,11 +53,13 @@ test("check accepts reviewed and unreviewed skills and rejects what breaks the l
   assert.deepEqual(check(root), { errors: [], unreviewed: ["design/colour", "writing/plain"] });
   fs.writeFileSync(path.join(root, "design/colour/run.sh"), "echo hi\n");
   fs.writeFileSync(path.join(root, "writing/plain/LOCAL.md"), "- Verdict: reject\n");
+  fs.writeFileSync(path.join(root, "design/colour/LOCAL.md"), "## Review\n- Verdict: accept\n\n## Value\n\n## Uses\n");
   fs.mkdirSync(path.join(root, "design/stray"));
   fs.writeFileSync(path.join(root, "design/stray/SKILL.md"), "---\nname: stray\n---\n");
   fs.rmSync(path.join(root, "design/quiet-ui"), { recursive: true });
   assert.deepEqual(check(root).errors, [
     "design/colour/run.sh: not Markdown, text or a licence",
+    "design/colour: LOCAL.md has no ## Value: which parts are worth reading",
     "design/quiet-ui: catalogued but missing",
     "design/stray: no README catalog row",
     'writing/plain: LOCAL.md verdict "reject"; rejected skills leave the collection',

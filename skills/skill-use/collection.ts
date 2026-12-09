@@ -120,7 +120,7 @@ export function scan(dir: string): Finding[] {
   return findings;
 }
 
-/** Repository problems: uncatalogued or missing folders, non-text files, rejected or malformed verdicts. */
+/** Repository problems: uncatalogued or missing folders, non-text files, rejected or malformed verdicts, reviews without a value section. */
 export function check(root: string): { errors: string[]; unreviewed: string[] } {
   const errors: string[] = [];
   const unreviewed: string[] = [];
@@ -131,6 +131,7 @@ export function check(root: string): { errors: string[]; unreviewed: string[] } 
     for (const file of walk(dir)) if (!ALLOWED.test(path.basename(file))) errors.push(`${path.relative(root, file)}: not Markdown, text or a licence`);
     if (skill.verdict === undefined) unreviewed.push(skill.folder);
     else if (!VERDICTS.includes(skill.verdict)) errors.push(`${skill.folder}: LOCAL.md verdict "${skill.verdict}"; rejected skills leave the collection`);
+    else if (!/^## Value[ \t]*\n\s*[^#\s]/m.test(fs.readFileSync(path.join(dir, "LOCAL.md"), "utf8"))) errors.push(`${skill.folder}: LOCAL.md has no ## Value: which parts are worth reading`);
   }
   return { errors, unreviewed };
 }
