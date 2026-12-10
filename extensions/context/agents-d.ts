@@ -11,7 +11,7 @@
  *      section the conversation already carries (Pi sends only changed
  *      sections, so an unchanged run or a `do` worker injects nothing).
  *
- * File loading rules (following the lace context-files.ts pattern):
+ * File loading rules:
  *   - Only top-level entries (files and symlinks) in AGENTS.d/ are loaded.
  *   - Subdirectories are shown in the tree structure but not loaded.
  *   - Entries are sorted alphabetically for stable ordering.
