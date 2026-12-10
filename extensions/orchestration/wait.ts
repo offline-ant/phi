@@ -55,7 +55,7 @@ export default function waitTool(pi: ExtensionAPI): void {
       + "Returns the new output and the outcome; a timeout is a result, not an error. A panel already idle at its prompt answers at once. "
       + "For a panel, new output is what no earlier panel_send or wait result returned. "
       + "A shell or gdb in a panel is seen back at its prompt only through OSC 133 marks (see panel_start). "
-      + "For a file (on this machine), only text appended after the call counts and `match` is required.",
+      + "For a file (on this machine), `match` is required and only text appended after the call counts, except that a file truncated or replaced at the path (as atomic writers rename a new file over it) is read from its start.",
     promptSnippet: "Wait for panel output, shell prompts, process exit, or log lines, instead of sleep",
     promptGuidelines: ["Never run sleep to wait for builds, servers, or panels; use wait so you continue as soon as the result is ready."],
     parameters: Type.Object({
@@ -97,6 +97,7 @@ export default function waitTool(pi: ExtensionAPI): void {
       let input: number | undefined;
       let lastLine: string | undefined;
       let agentPanel = false;
+      let followed: fs.Stats | undefined;
       const scan = async (after: number | undefined) => {
         const result = await scanOutput(log!, offset, regex, after, signal);
         offset = result.next;
@@ -116,7 +117,8 @@ export default function waitTool(pi: ExtensionAPI): void {
         if (!fs.existsSync(file)) throw new Error(`File does not exist: ${file}. If a panel or process creates it, wait on that panel or pid instead.`);
         log = { machine: localMachine, file };
         source = file;
-        offset = await logSize(log, signal);
+        followed = await fs.promises.stat(file);
+        offset = followed.size;
       } else {
         hc = requireHc().hc;
         panel = await requirePanel(hc, validateName(params.panel!), signal);
@@ -138,11 +140,19 @@ export default function waitTool(pi: ExtensionAPI): void {
           outcome = found?.kind === "matched" ? found : now;
         } else promptAfter = size;
       }
-      const start = offset;
+      let start = offset;
 
       let lastState = Date.now();
       let lastProgress = Date.now();
       while (!outcome) {
+        if (followed) {
+          const now = await fs.promises.stat(log!.file).catch(() => undefined);
+          // A file renamed over the path is new text from its start. Birth time tells a new file that reuses the old inode.
+          if (now && (now.ino !== followed.ino || now.birthtimeMs !== followed.birthtimeMs)) {
+            followed = now;
+            offset = start = 0;
+          }
+        }
         const result = await scan(promptAfter);
         if (result.found) { outcome = result.found.outcome; break; }
         if (result.exitStatus !== undefined) { outcome = { kind: "exited", status: result.exitStatus }; break; }
