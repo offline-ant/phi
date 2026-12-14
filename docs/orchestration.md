@@ -35,7 +35,7 @@ running (`hc ls`, `hc kill`).
 
 ## Workers
 
-`do({task, fresh?, folder?, resume?, on?, rank?})` continues from the conversation
+`do({task, fresh?, folder?, resume?, on?, rank?, background?})` continues from the conversation
 as it stood before the calling assistant message, in the current directory; with
 `fresh` it starts blank with the project instructions of `folder`. Calls of one
 batch run concurrently. A worker gets this Pi's active tools in the same order plus
@@ -64,6 +64,15 @@ extends the parent's and can reuse its prompt cache.
   Failed state reads fail the call only after two minutes. Cancellation ends the
   terminal. Messages sent to the parent's terminal (`hc send`) wait until the `do`
   call returns.
+- **Background.** With `background`, `do` returns at once (`state: "started"`) and
+  the result or failure arrives later as a `phi:worker-result` message, steered into
+  a running turn or starting one when idle. The parent can talk with its user and
+  receive messages meanwhile; a parent that needs the result ends its turn. The
+  footer shows `workers: n` and a worker waiting for you raises a notification.
+  Results are held while a `self_compact` handoff is pending. A worker's reply while
+  its own background workers run is not its result: it waits for them. Pi replaces
+  extensions on reload and session switches, so leaving the session ends its
+  background workers and records each as stopped (resume it with `do({resume})`).
 - **Recovery.** Every start appends a `phi:worker` entry to the parent's branch;
   `do({resume: "<name>", task})` reopens that session with its model and machine
   and a new request (refused while that worker still runs). Failures name the
@@ -160,10 +169,12 @@ still act locally.
   `{allowed}` (false during the retrospective) and reads
   `pi-provider:recovery-status` `{sessionId, retryAt?}` for quota waits.
 - Extension status `orchestration-waiting` is `waiting` while every running tool
-  only waits on workers or `wait`; `worker` shows a worker's state.
+  only waits on workers or `wait`; `worker` shows a worker's state;
+  `background-workers` counts running background workers.
 - Session entries: `phi:worker-session` and `phi:fork-session` mark child session
   files; `phi:worker` records workers on the parent's branch; `phi:remote` records
-  the SSH target.
+  the SSH target. The custom message `phi:worker-result` delivers a background
+  worker's result.
 
 ## Tests
 

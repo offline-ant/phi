@@ -8,14 +8,14 @@ import { fakeContext, fakePi, tempDir, withEnv } from "./fakes.ts";
 
 const reply = (text: string, stopReason = "stop") => ({ role: "assistant", content: [{ type: "text", text }], stopReason });
 
-async function startedWorker() {
+async function startedWorker(background: ReadonlyMap<string, unknown> = new Map()) {
   const dir = tempDir("phi-worker-");
   const prompt = workerPrompt("Task:\n\ncheck it");
   const request: WorkerRequest = { id: "r1", prompt, tools: ["bash", "read", "do", "missing"], model: { provider: "fx", id: "two" }, thinkingLevel: "low" };
   fs.writeFileSync(artifact(dir, "request.json"), JSON.stringify(request));
   const pi = fakePi();
   const ctx = fakeContext({ cwd: dir });
-  await withEnv({ PHI_WORKER: dir }, async () => workerFrame(pi.api));
+  await withEnv({ PHI_WORKER: dir }, async () => workerFrame(pi.api, background));
   await pi.emit("session_start", {}, ctx);
   const [input] = await pi.emit("input", { text: prompt, source: "interactive" }, ctx);
   assert.deepEqual(input, { action: "continue" });
@@ -65,6 +65,17 @@ test("a failed run waits for a human, who can continue or return", async () => {
   await pi.state.commands.get("worker-return").handler("", ctx);
   assert.equal(result(dir).result, "halfway", "the latest reply of this request");
   assert.deepEqual(result(dir).guidance.map((item: { text: string }) => item.text), ["Continue.", "Handed back early with /worker-return; the worker did not finish on its own."]);
+});
+
+test("a reply while the worker's background workers run is not its result", async () => {
+  const background = new Map([["do-b", {}]]);
+  const { dir, pi, ctx } = await startedWorker(background);
+  await pi.emit("agent_end", { messages: [reply("waiting for do-b")] }, ctx);
+  assert.equal(fs.existsSync(artifact(dir, "result.md")), false);
+  assert.deepEqual(pi.state.sentUserMessages, []);
+  background.clear();
+  await pi.emit("agent_end", { messages: [reply("done with b")] }, ctx);
+  assert.equal(fs.readFileSync(artifact(dir, "result.md"), "utf8"), "done with b");
 });
 
 test("without PHI_WORKER the frame does nothing", async () => {

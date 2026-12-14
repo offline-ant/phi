@@ -2,6 +2,7 @@
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
+import { SELF_COMPACT_HANDOFF_EVENT, type SelfCompactHandoff } from "../../lib/events.ts";
 import { hcTerminals } from "../../lib/hc.ts";
 import { sessionInterface } from "../../lib/interface.ts";
 import { REMOTE_ENV } from "../../lib/remote.ts";
@@ -12,7 +13,7 @@ import { childEnvironment, requireHc } from "./place.ts";
 import { artifact, formatResult, makeWorkerId, SCOPE_RULE, WORKER_TOOL, workerPrompt, type ThinkingLevel, type WorkerContext, type WorkerRequest, type WorkerResult } from "./protocol.ts";
 import { childRemoteLocation, formatRemoteLocation } from "./remote-session.ts";
 import { renderCall, renderWorkerResult } from "./render.ts";
-import { resumeCommand, runWorkerResult, WorkerResultError } from "./runner.ts";
+import { resumeCommand, runWorkerResult, WorkerResultError, type WorkerRun } from "./runner.ts";
 import { childSessionDir, prepareSession, preCallLeafId, workerEntries } from "./session.ts";
 import { workerTitle } from "./title.ts";
 
@@ -34,6 +35,11 @@ export interface WorkerRecord {
   thinkingLevel: ThinkingLevel;
 }
 
+/** The message that delivers a background worker's result. */
+export const BACKGROUND_RESULT_MESSAGE = "phi:worker-result";
+/** This Pi's background workers whose results are not delivered yet, by name, with the control that ends each. */
+export type BackgroundWorkers = Map<string, AbortController>;
+
 const CONTEXT_WARNING_ENTRY = "phi:worker-context-warning";
 const CONTEXT_WARNING_PERCENT = 90;
 
@@ -44,10 +50,11 @@ const doParams = Type.Object({
   folder: Type.Optional(Type.String({ description: "With fresh: working directory; defaults to the current one. A path on the worker's machine, or on this session's SSH host when its tools run there." })),
   resume: Type.Optional(Type.String({ minLength: 1, description: "Continue this stopped worker from this conversation, by name (for example do-abc123), instead of starting a new one. Cannot be combined with fresh, folder, on or rank." })),
   on: onParam,
+  background: Type.Optional(Type.Boolean({ description: "Return at once; the result arrives later as a message. Continue other work meanwhile; if you need the result first, end your turn: its arrival starts your next one." })),
 }, { additionalProperties: false });
 
 const outputSchema = Type.Object({
-  state: Type.Union([Type.Literal("finished"), Type.Literal("failed"), Type.Literal("not_started")], { description: "not_started: the one-time context warning; retry to proceed." }),
+  state: Type.Union([Type.Literal("finished"), Type.Literal("failed"), Type.Literal("not_started"), Type.Literal("started")], { description: "not_started: the one-time context warning; retry to proceed. started: a background worker; its result arrives as a message." }),
   result: Type.String(),
   worker: Type.Optional(Type.String()),
   model: Type.Optional(Type.String()),
@@ -58,7 +65,7 @@ const outputSchema = Type.Object({
   guidance: Type.Optional(Type.Array(Type.Object({ position: Type.Integer(), text: Type.String() }), { description: "What a human did in this worker." })),
 });
 type Output = Static<typeof outputSchema>;
-type Params = { task: string; fresh?: boolean; resume?: string; folder?: string; on?: string; rank?: number };
+type Params = { task: string; fresh?: boolean; resume?: string; folder?: string; on?: string; rank?: number; background?: boolean };
 
 const DESCRIPTION = "Run part of the task in a worker. It starts from this conversation, so give a brief goal; with fresh, it starts from the folder's project instructions instead, so give a complete brief. Pass resume to continue a stopped worker. Messages sent to the caller reach it only after do returns, so workers return blockers and questions in their result.";
 const GUIDELINE = "Prefer do for non-trivial investigation, verification, review, and implementation within the current task. Give a brief goal; use fresh only occasionally for large, fully specified standalone assignments. Handle trivial work directly.";
@@ -70,8 +77,10 @@ export function findWorkerRecord(branch: readonly SessionEntry[], name: string):
 }
 
 const stoppedNotice = (name: string): string => `Worker ${name} stopped. Its conversation is saved; continue it with do({resume: "${name}", task: "..."}).`;
+const failureText = (name: string, sessionCommand: string, info: string, error: unknown): string =>
+  `${stoppedNotice(name)}\nTo reopen it yourself after it stopped: ${sessionCommand}\n\n${info}\n${error instanceof Error ? error.message : String(error)}`;
 
-function output(state: "finished" | "failed", result: WorkerResult, worker: WorkerRecord): Output {
+function output(state: Output["state"], result: Pick<WorkerResult, "result" | "retrospective" | "guidance">, worker: WorkerRecord): Output {
   return {
     state, result: result.result, worker: worker.name, model: modelLabel(worker.model), thinking: worker.thinkingLevel,
     ...worker.on && { on: worker.on },
@@ -81,7 +90,26 @@ function output(state: "finished" | "failed", result: WorkerResult, worker: Work
   };
 }
 
-export default function workerTools(pi: ExtensionAPI): void {
+/** A finished or failed run as the tool result; a failure that has no worker result is thrown. */
+async function settle(run: Promise<WorkerResult>, worker: WorkerRecord, info: string, sessionCommand: string, details: Record<string, unknown>) {
+  try {
+    const result = await run;
+    return {
+      content: [{ type: "text" as const, text: `${info}\n\n${formatResult(result)}` }],
+      details: { ...details, sessionCommand, result },
+      structuredContent: output("finished", result, worker),
+    };
+  } catch (error) {
+    const text = failureText(worker.name, sessionCommand, info, error);
+    if (error instanceof WorkerResultError) {
+      return { content: [{ type: "text" as const, text }], details: { result: error.result, sessionCommand }, isError: true, structuredContent: output("failed", error.result, worker) };
+    }
+    // Pi discards an error's details: the recovery call goes in its message.
+    throw new Error(text);
+  }
+}
+
+export default function workerTools(pi: ExtensionAPI, background: BackgroundWorkers = new Map()): void {
   let warned = false;
   let ladder: ModelLadder | null = null;
   let codemodeEnabled = true;
@@ -132,6 +160,59 @@ export default function workerTools(pi: ExtensionAPI): void {
       model: { provider: model.provider, id: model.id }, thinkingLevel,
     };
   }
+
+  // Results are held while a self_compact handoff is pending: its tool result must stay the leaf until compaction.
+  let handoff = false;
+  let closed = false;
+  const held: Array<Parameters<ExtensionAPI["sendMessage"]>[0]> = [];
+  const runs = new Set<Promise<unknown>>();
+  const deliver = (message: Parameters<ExtensionAPI["sendMessage"]>[0]): void => {
+    if (handoff) held.push(message);
+    else pi.sendMessage(message, { deliverAs: "steer", triggerTurn: true });
+  };
+  const unsubscribe = pi.events.on(SELF_COMPACT_HANDOFF_EVENT, (data) => {
+    handoff = (data as SelfCompactHandoff).state === "pending";
+    if (!handoff) for (const message of held.splice(0)) deliver(message);
+  });
+  const showCount = (ctx: ExtensionContext): void => ctx.ui.setStatus("background-workers", background.size ? `workers: ${background.size}` : undefined);
+
+  function startBackground(run: WorkerRun, worker: WorkerRecord, info: string, sessionCommand: string, details: Record<string, unknown>, ctx: ExtensionContext): void {
+    const controller = new AbortController();
+    background.set(worker.name, controller);
+    showCount(ctx);
+    let waiting = false;
+    const result = settle(runWorkerResult(run, {
+      signal: controller.signal,
+      onUpdate: (update) => {
+        const now = update.details?.status === "waiting";
+        if (now && !waiting) ctx.ui.notify(update.content.map((block) => block.type === "text" ? block.text : "").join("\n").split("\n\n")[0]!, "warning");
+        waiting = now;
+      },
+    }), worker, info, sessionCommand, details).then(
+      (settled) => ({ text: settled.content[0]!.text, details: settled.details }),
+      (error: unknown) => ({ text: error instanceof Error ? error.message : String(error), details: { sessionCommand } }));
+    const delivered = result.then(({ text, details: messageDetails }) => {
+      background.delete(worker.name);
+      if (closed) return;
+      showCount(ctx);
+      deliver({ customType: BACKGROUND_RESULT_MESSAGE, content: `Background worker ${worker.name} returned.\n\n${text}`, display: true, details: messageDetails });
+    });
+    runs.add(delivered);
+    void delivered.finally(() => runs.delete(delivered));
+  }
+
+  // Pi replaces this extension instance on reload and session switches: end what it follows.
+  pi.on("session_shutdown", async (event) => {
+    closed = true;
+    unsubscribe();
+    if (event.reason !== "quit") {
+      for (const name of background.keys()) {
+        pi.sendMessage({ customType: BACKGROUND_RESULT_MESSAGE, content: `${stoppedNotice(name)} It ran in the background and was ended because Pi ${event.reason === "reload" ? "reloaded" : "left this session"}.`, display: true });
+      }
+    }
+    for (const controller of background.values()) controller.abort(new Error("Pi left the session."));
+    await Promise.allSettled(runs);
+  });
 
   function register(): void {
     const ranked = ladder;
@@ -192,6 +273,7 @@ export default function workerTools(pi: ExtensionAPI): void {
         pi.appendEntry(WORKER_ENTRY, worker);
         const info = `Worker ${worker.name}. Worker model: ${modelLabel(worker.model)}; thinking: ${worker.thinkingLevel}.${worker.on ? ` Runs on ${worker.on}.` : ""}${worker.remote ? ` Tools run on ${worker.remote} over SSH.` : ""}`;
         const sessionCommand = resumeCommand(worker.sessionFile, worker.on, worker.remote);
+        let run: WorkerRun;
         try {
           const machine = await machineFor(hc, worker.on, signal);
           const id = makeWorkerId();
@@ -207,30 +289,27 @@ export default function workerTools(pi: ExtensionAPI): void {
             "Task:", params.task].filter(Boolean).join("\n\n"));
           const request: WorkerRequest = { id, prompt, tools, model: worker.model, thinkingLevel: worker.thinkingLevel };
           await machine.writeText(artifact(artifactDir, "request.json"), JSON.stringify(request), signal);
-          const result = await runWorkerResult({
+          run = {
             hc, parent: terminal, machine, id, name: worker.name, title: worker.title, cwd: worker.cwd, sessionFile: worker.sessionFile,
             args: worker.args, artifactDir, prompt,
             env: { ...childEnvironment(machine.on === undefined), ...worker.remote && { [REMOTE_ENV]: worker.remote } },
-          }, {
-            signal,
-            onUpdate: onUpdate && ((update) => onUpdate({
-              ...update, content: [{ type: "text", text: info }, ...update.content],
-              details: { ...update.details, sessionCommand },
-            })),
-          });
-          return {
-            content: [{ type: "text", text: `${info}\n\n${formatResult(result)}` }],
-            details: { name: worker.name, cwd: worker.cwd, on: worker.on, remote: worker.remote, sessionFile: worker.sessionFile, artifactDir, model: worker.model, thinkingLevel: worker.thinkingLevel, ...params.rank !== undefined && { rank: params.rank }, sessionCommand, result },
-            structuredContent: output("finished", result, worker),
           };
         } catch (error) {
-          const text = `${stoppedNotice(worker.name)}\nTo reopen it yourself after it stopped: ${sessionCommand}\n\n${info}\n${error instanceof Error ? error.message : String(error)}`;
-          if (error instanceof WorkerResultError) {
-            return { content: [{ type: "text", text }], details: { result: error.result, sessionCommand }, isError: true, structuredContent: output("failed", error.result, worker) };
-          }
-          // Pi discards an error's details: the recovery call goes in its message.
-          throw new Error(text);
+          throw new Error(failureText(worker.name, sessionCommand, info, error));
         }
+        const details = { name: worker.name, cwd: worker.cwd, on: worker.on, remote: worker.remote, sessionFile: worker.sessionFile, artifactDir: run.artifactDir, model: worker.model, thinkingLevel: worker.thinkingLevel, ...params.rank !== undefined && { rank: params.rank } };
+        if (params.background) {
+          startBackground(run, worker, info, sessionCommand, details, ctx);
+          const text = `${info}\nStarted in the background. Its result arrives as a message; if you need it before you can continue, end your turn.`;
+          return { content: [{ type: "text", text }], details: { ...details, sessionCommand }, structuredContent: output("started", { result: text }, worker) };
+        }
+        return settle(runWorkerResult(run, {
+          signal,
+          onUpdate: onUpdate && ((update) => onUpdate({
+            ...update, content: [{ type: "text", text: info }, ...update.content],
+            details: { ...update.details, sessionCommand },
+          })),
+        }), worker, info, sessionCommand, details);
       },
     });
   }
