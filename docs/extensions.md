@@ -13,7 +13,7 @@ they do not show. Tests:
 | `session` | `/tools`, `self_compact`, the `memory` prompt section, the error prompt ([below](#session)) |
 | `ui` | `#` prompt snippets (`snippets.ts`), plain `Working...` status, `/cwd`, `/vim`, `/copy-quote` |
 | `git` | `/git-commit`, `/worktree` |
-| `context` | `AGENTS.d/` loading (`agents-d.ts`), `/init-agents-md` from the [rules template](../extensions/context/agents-md-template.md) |
+| `context` | `AGENTS.d/` loading (`agents-d.ts`), [hypno-toad](#hypno-toad), `/init-agents-md` from the [rules template](../extensions/context/agents-md-template.md) |
 | `document-flow-review` | `/document-flow-review` and the `document_flow_review` tool (inactive until enabled in `/tools`): an isolated reader checks whether each part of a Markdown document follows from what came before |
 | `interface` | `code`, `--interface`, `mapi` ([below](#interface)) |
 
@@ -67,6 +67,19 @@ before the model-issued call, then come back to the unchanged questions.
   suggests it and asks for a docs update first.
 - When a run ends in an error that nothing else recovers from, a dialog offers
   **Continue** (sends `continue`) or **Type my own reply**.
+
+## hypno-toad
+
+Create a regular file named `.hypno` in Pi's working directory. Give it one
+line of up to 80 Unicode code points, for example
+`Solve the underlying problem, not the symptoms.`
+Pi reads it at session start and shows the phrase. A missing or blank file
+disables reminders. Invalid input warns instead of truncating. Remote sessions
+(`PI_REMOTE`) do not read the local file.
+
+Pi saves a reminder after a user prompt starts a run and after each tool batch
+that continues it. Expand the dim `◉ hypno-toad` line (Ctrl+O by default) to see
+the phrase saved at that point. Changing the file does not rewrite history.
 
 ## Interface
 
