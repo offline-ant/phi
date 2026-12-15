@@ -13,6 +13,10 @@ commands and layout.]
 - Do the hard part first. Add a choice, mechanism or defensive branch only when
   a request or accepted plan needs it; a general design no larger than the
   special case is the simpler one.
+- Put each concept in the outermost layer that can hold it (Liedtke's
+  minimality). Move it inward only when outer layers cannot do it correctly or
+  with the needed authority, or when it costs more outside than a core concept
+  would; then add a general mechanism.
 - Prefer the cheap mechanism that is good enough: fail fast and cleanly instead
   of recovering from every failure; bound work with a limit or timeout instead
   of proving it safe in advance. A failure settles what it owns, keeps every
