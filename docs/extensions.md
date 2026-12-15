@@ -64,7 +64,7 @@ before the model-issued call, then come back to the unchanged questions.
 - The `memory` prompt section names the session-log folder (`memory.ts`).
 - `self_compact({note})` compacts and continues with the note
   (`self-compact.ts`). At 69% context use, one reminder per compaction cycle
-  suggests it.
+  suggests it and asks for a docs update first.
 - When a run ends in an error that nothing else recovers from, a dialog offers
   **Continue** (sends `continue`) or **Type my own reply**.
 

@@ -291,7 +291,7 @@ test("from the threshold one visible reminder is saved per compaction cycle and 
   const f = await fixture(t);
   let percent: number | null = null;
   t.mock.method(f.session, "getContextUsage", () => ({ tokens: percent === null ? null : percent * 1_000, contextWindow: 100_000, percent }));
-  const reminderText = "Automatic notice from the self_compact extension, not from the user; ignore it if it does not apply. Context usage has grown significantly. If the original user request is nearly complete, finish it without using self_compact. If your work requires everything in current context continue the work. If the context contains a lot of irrelevant information, call self_compact alone, or last in a `code` script alone in its batch, with your handoff note on how to continue.";
+  const reminderText = "Automatic notice from the self_compact extension, not from the user; ignore it if it does not apply. Context usage has grown significantly. If the original user request is nearly complete, finish it without self_compact. If your work needs everything in current context, continue. Otherwise, first update the docs your work affects so they describe the current state, as the project instructions require; then call `self_compact({note})` alone in its batch, or `await tools.self_compact({note})` last in a `code` script alone in its batch. `note` is a string: your handoff note on how to continue.";
   const noopCall = (id: string) => fauxAssistantMessage(fauxToolCall("noop", {}, { id }), { stopReason: "toolUse" });
   const reminders = () => f.session.sessionManager.getBranch().flatMap((entry) =>
     entry.type === "custom_message" && entry.customType === SELF_COMPACT_REMINDER ? [entry] : []);

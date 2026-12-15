@@ -26,9 +26,11 @@ export const SELF_COMPACT_REMINDER = "self-compact-reminder";
 export const REMINDER_PERCENT = 69;
 const REMINDER = "Automatic notice from the self_compact extension, not from the user; ignore it if it does not apply. " +
   "Context usage has grown significantly. " +
-  "If the original user request is nearly complete, finish it without using self_compact. " +
-  "If your work requires everything in current context continue the work. " +
-  "If the context contains a lot of irrelevant information, call self_compact alone, or last in a `code` script alone in its batch, with your handoff note on how to continue.";
+  "If the original user request is nearly complete, finish it without self_compact. " +
+  "If your work needs everything in current context, continue. " +
+  "Otherwise, first update the docs your work affects so they describe the current state, as the project instructions require; " +
+  "then call `self_compact({note})` alone in its batch, or `await tools.self_compact({note})` last in a `code` script alone in its batch. " +
+  "`note` is a string: your handoff note on how to continue.";
 const COMPLETION_GUIDELINE = "If the original user request is nearly complete, finish it without self_compact.";
 /** Word budget for each self-compaction summary; chained summaries otherwise grow until summarization stalls. */
 export const SUMMARY_WORD_LIMIT = 3_000;
@@ -88,7 +90,8 @@ export default function selfCompact(pi: ExtensionAPI) {
       "Compact your own context at a clean checkpoint. Call it as the only tool call in its batch, or as the last call of a `code` script " +
       "that is the only tool call in its batch. " +
       "The run ends, Pi's normal compaction summarizes older history while keeping recent messages, " +
-      "and your note is then returned verbatim as the next message so you continue from it without a human prompt.",
+      "and your note is then returned verbatim as the next message so you continue from it without a human prompt. " +
+      "Before calling it, update the docs your work affects so they describe the current state, as the project instructions require.",
     promptSnippet: "Compact your own context at a clean checkpoint, handing yourself a verbatim note",
     promptGuidelines: [
       `Call ${SELF_COMPACT_TOOL} alone in its tool batch, or last in a \`code\` script alone in its batch, at a clean checkpoint when context usage is high or when asked to.`,
