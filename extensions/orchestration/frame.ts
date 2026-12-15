@@ -1,7 +1,6 @@
 // The worker side: active only in a Pi started with PHI_WORKER (its artifact directory). The first prompt
-// applies the request's model, thinking and tools; the final reply, given once its own background workers
-// returned, becomes result.json (after a retrospective for ordinary requests), and the worker shuts down.
-// A run that fails waits for a human.
+// applies the request's model, thinking and tools; the final reply becomes result.json (after a
+// retrospective for ordinary requests), and the worker shuts down. A run that fails waits for a human.
 import * as fs from "node:fs";
 import type { AgentEndEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { ERROR_CLAIM_EVENT, ERROR_CONTINUE_EVENT, SELF_COMPACT_HANDOFF_EVENT, type ErrorClaim, type ErrorContinue, type SelfCompactHandoff } from "../../lib/events.ts";
@@ -46,8 +45,7 @@ function writeJson(file: string, value: unknown, exclusive = false): void {
   } else fs.renameSync(temporary, file);
 }
 
-/** `background` holds this Pi's background workers whose results are not delivered yet. */
-export default function workerFrame(pi: ExtensionAPI, background: ReadonlyMap<string, unknown> = new Map()): void {
+export default function workerFrame(pi: ExtensionAPI): void {
   const dir = process.env[WORKER_ENV];
   if (!dir) return;
   let pending: WorkerRequest | undefined;
@@ -205,8 +203,6 @@ export default function workerFrame(pi: ExtensionAPI, background: ReadonlyMap<st
       return;
     }
     current.pendingFailure = undefined;
-    // A reply while background workers run is not the result: each result starts another run.
-    if (current.phase === "result" && message.stopReason === "stop" && background.size > 0) return;
     if (current.phase === "retrospective") {
       complete(current, current.mainResult ?? "", false, message.stopReason === "stop"
         ? assistantText(message) ?? "retrospective unavailable: no retrospective text."

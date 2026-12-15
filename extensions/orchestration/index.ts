@@ -8,13 +8,12 @@ import panelTools from "./panels.ts";
 import remoteExtension from "./remote.ts";
 import statusExtension from "./status.ts";
 import waitTool from "./wait.ts";
-import workerTools, { type BackgroundWorkers } from "./workers.ts";
+import workerTools from "./workers.ts";
 
 export default function orchestration(pi: ExtensionAPI): void {
   remoteExtension(pi);
-  const background: BackgroundWorkers = new Map();
-  workerFrame(pi, background);
-  workerTools(pi, background);
+  workerFrame(pi);
+  workerTools(pi);
   panelTools(pi);
   waitTool(pi);
   forkExtension(pi);

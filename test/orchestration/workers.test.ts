@@ -5,8 +5,7 @@ import { test } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { SnapshotStore } from "../../extensions/browser/snapshots.ts";
 import { sessionSnapshotDirectory } from "../../extensions/browser/snapshot-copy.ts";
-import workerTools, { BACKGROUND_RESULT_MESSAGE, WORKER_ENTRY, type BackgroundWorkers } from "../../extensions/orchestration/workers.ts";
-import { SELF_COMPACT_HANDOFF_EVENT } from "../../lib/events.ts";
+import workerTools, { WORKER_ENTRY } from "../../extensions/orchestration/workers.ts";
 import { artifact, parseRequest, type WorkerResult } from "../../extensions/orchestration/protocol.ts";
 import { runWorker } from "../../extensions/orchestration/runner.ts";
 import { localMachine } from "../../extensions/orchestration/machine.ts";
@@ -105,47 +104,6 @@ test("do forks the conversation before its call, runs a worker in hc and returns
   assert.equal(second.argv[second.argv.indexOf("--session") + 1], sessionFile);
   assert.equal(second.labels["phi.title"], "🔍 x", "a resumed worker keeps its title");
   assert.match(second.argv.at(-1), /Continue your existing work/);
-});
-
-test("a background do returns at once; its result arrives as a steered message, held during a self_compact handoff", async (t) => {
-  const dir = tempDir();
-  let outcome: Partial<WorkerResult> | "hang" = { result: "x is fine" };
-  const hc = await fakeHc(workerHc(() => outcome).handlers);
-  t.after(() => hc.close());
-  const pi = fakePi();
-  const sent: Array<{ message: any; options: any }> = [];
-  pi.api.sendMessage = (message: any, options: any) => { sent.push({ message, options }); };
-  const background: BackgroundWorkers = new Map();
-  workerTools(pi.api, background);
-  const ctx = fakeContext({ cwd: dir, session: parentSession(dir) });
-  let idle!: () => void;
-  ctx.ui.setStatus = (key: string, text: string | undefined) => { if (key === "background-workers" && text === undefined) idle(); };
-  const start = (id: string, fresh?: boolean) => withHc(hc, async () => {
-    await pi.emit("tool_call", { toolName: "do", toolCallId: id }, ctx);
-    return pi.state.tools.get("do").execute(id, { task: "Investigate x", background: true, fresh }, undefined, undefined, ctx) as Promise<any>;
-  });
-
-  const started = await start("call-1");
-  assert.equal(started.structuredContent.state, "started");
-  assert.deepEqual([...background.keys()], [started.structuredContent.worker]);
-  pi.api.events.emit(SELF_COMPACT_HANDOFF_EVENT, { state: "pending", toolCallId: "c9" });
-  await new Promise<void>((resolve) => { idle = resolve; });
-  assert.equal(background.size, 0);
-  assert.equal(sent.length, 0, "held while the handoff is pending");
-  pi.api.events.emit(SELF_COMPACT_HANDOFF_EVENT, { state: "resumed", toolCallId: "c9" });
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0].message.customType, BACKGROUND_RESULT_MESSAGE);
-  assert.match(sent[0].message.content, /^Background worker do-\w+ returned\.\n\nWorker do-\w+\. [^\n]*\n\nx is fine$/);
-  assert.deepEqual(sent[0].options, { deliverAs: "steer", triggerTurn: true });
-
-  // Leaving the session ends a running background worker and records that it stopped.
-  outcome = "hang";
-  const hanging = await start("call-2", true);
-  await pi.emit("session_shutdown", { reason: "reload" }, ctx);
-  assert.equal(background.size, 0);
-  assert.ok(hc.calls.some((call) => call.method === "terminal.kill"), "the worker's terminal was ended");
-  assert.equal(sent.length, 2);
-  assert.match(sent[1].message.content, new RegExp(`^Worker ${hanging.structuredContent.worker} stopped\\..*do\\(\\{resume.*ended because Pi reloaded\\.$`));
 });
 
 test("workers and forks here inherit this session's SSH target with remote folders; workers on hc machines do not", { timeout: 20_000 }, async (t) => {
