@@ -5,7 +5,7 @@ import { test } from "node:test";
 import panelTools from "../../extensions/orchestration/panels.ts";
 import waitTool from "../../extensions/orchestration/wait.ts";
 import { PROMPT_INTEGRATION } from "../../extensions/orchestration/panel-output.ts";
-import { fakeContext, fakeHc, fakePi, FakeHcError, tempDir, terminalRecord, withEnv } from "./fakes.ts";
+import { fakeContext, fakeHc, fakePi, FakeHcError, tempDir, terminalRecord, withEnv, shared } from "./fakes.ts";
 import { installSshStub, setSessionRemote } from "./ssh-stub.ts";
 
 /** hc fakes that run each terminal's argv as a local process, typing into its stdin. */
@@ -53,7 +53,7 @@ test("panels run a marked shell: send returns a command's output and status, wai
   });
   const pi = fakePi();
   panelTools(pi.api, 1500);
-  waitTool(pi.api);
+  waitTool(pi.api, ...shared(pi.api));
   const ctx = fakeContext({ cwd: dir });
   const tool = (name: string, params: unknown) => pi.state.tools.get(name).execute("id", params, undefined, undefined, ctx);
   await withEnv({ HC_TERMINAL_ID: "t1", HC_TERMINAL_SOCKET: hc.socket }, async () => {
@@ -96,7 +96,7 @@ test("unmarked input warns once per panel and program; an agent panel needs no m
   });
   const pi = fakePi();
   panelTools(pi.api, 1500);
-  waitTool(pi.api);
+  waitTool(pi.api, ...shared(pi.api));
   const notifications: string[] = [];
   const ctx = { ...fakeContext({ cwd: dir, notifications }), hasUI: true };
   const tool = (name: string, params: unknown) => pi.state.tools.get(name).execute("id", params, undefined, undefined, ctx);
@@ -136,7 +136,7 @@ test("a remote session's panel runs its command on the SSH host, in a remote fol
   t.after(() => hc.close());
   const pi = fakePi();
   panelTools(pi.api);
-  waitTool(pi.api);
+  waitTool(pi.api, ...shared(pi.api));
   const local = tempDir();
   const ctx = fakeContext({ cwd: local });
   const tool = (name: string, params: unknown) => pi.state.tools.get(name).execute("id", params, undefined, undefined, ctx);
@@ -159,7 +159,7 @@ test("an exited panel refuses input and reports its exit code", { timeout: 20_00
   t.after(() => hc.close());
   const pi = fakePi();
   panelTools(pi.api);
-  waitTool(pi.api);
+  waitTool(pi.api, ...shared(pi.api));
   const ctx = fakeContext({ cwd: tempDir() });
   const tool = (name: string, params: unknown) => pi.state.tools.get(name).execute("id", params, undefined, undefined, ctx);
   await withEnv({ HC_TERMINAL_ID: "t1", HC_TERMINAL_SOCKET: hc.socket }, async () => {

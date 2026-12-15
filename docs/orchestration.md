@@ -64,6 +64,17 @@ extends the parent's and can reuse its prompt cache.
   Failed state reads fail the call only after two minutes. Cancellation ends the
   terminal. Messages sent to the parent's terminal (`hc send`) wait until the `do`
   call returns.
+- **Background.** While `do` or `wait` calls run for more than 2 s, one line
+  above the editor offers **Continue**, clickable in fullscreen Pi, or
+  Ctrl+Alt+B (`release.ts`). It releases every running call at once, also calls
+  made from scripts: each running `do` returns (`state: "background"`) and leaves
+  its worker running, each running `wait` returns `released`. Calls that already
+  returned keep their results; calls a released script starts later are
+  released as they start, until the script ends. `wait({worker})` returns do's result
+  (`state: "finished"`), again on later calls. The footer counts background workers,
+  and you get a notification when one finishes or waits for you. Pi replaces
+  extensions on reload and session switches, so leaving the session ends the
+  background workers; `do({resume})` continues one.
 - **Recovery.** Every start appends a `phi:worker` entry to the parent's branch;
   `do({resume: "<name>", task})` reopens that session with its model and machine
   and a new request (refused while that worker still runs). Failures name the
@@ -92,9 +103,10 @@ an agent hc reports status for (such as Pi) needs no marks: `wait` returns when 
 later turn ends or the agent blocks. Input to another unmarked program returns a
 warning, once per panel and program.
 
-`wait({panel|file|pid, match?, timeout})` returns at a matching line, a panel's
-prompt, the end of a panel agent's turn, an exit (with hc's exit code), or the
-timeout (a result, not an error). `timeout` is in seconds. `file` and `pid` are on
+`wait({panel|file|pid|worker, match?, timeout})` returns at a matching line, a
+panel's prompt, the end of a panel agent's turn, an exit (with hc's exit code), a
+background worker's result, **Continue** (`released`: nothing is stopped), or
+the timeout (a result, not an error). `timeout` is in seconds. `file` and `pid` are on
 this machine. A file wait reads text appended after the call, and reads a file
 truncated or renamed over the path (an atomic write) again from its start.
 
@@ -160,7 +172,8 @@ still act locally.
   `{allowed}` (false during the retrospective) and reads
   `pi-provider:recovery-status` `{sessionId, retryAt?}` for quota waits.
 - Extension status `orchestration-waiting` is `waiting` while every running tool
-  only waits on workers or `wait`; `worker` shows a worker's state.
+  only waits on workers or `wait`; `worker` shows a worker's state;
+  `background-workers` counts running background workers.
 - Session entries: `phi:worker-session` and `phi:fork-session` mark child session
   files; `phi:worker` records workers on the parent's branch; `phi:remote` records
   the SSH target.

@@ -6,12 +6,14 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { SnapshotStore } from "../../extensions/browser/snapshots.ts";
 import { sessionSnapshotDirectory } from "../../extensions/browser/snapshot-copy.ts";
 import workerTools, { WORKER_ENTRY } from "../../extensions/orchestration/workers.ts";
+import waitTool from "../../extensions/orchestration/wait.ts";
+import { RELEASE_SHORTCUT } from "../../extensions/orchestration/release.ts";
 import { artifact, parseRequest, type WorkerResult } from "../../extensions/orchestration/protocol.ts";
 import { runWorker } from "../../extensions/orchestration/runner.ts";
 import { localMachine } from "../../extensions/orchestration/machine.ts";
 import { forkHere } from "../../extensions/orchestration/fork.ts";
 import { hcClient } from "../../lib/hc.ts";
-import { fakeContext, fakeHc, FakeHcError, fakePi, tempDir, terminalRecord, withEnv, type FakeHc } from "./fakes.ts";
+import { fakeContext, fakeHc, FakeHcError, fakePi, tempDir, terminalRecord, withEnv, type FakeHc, shared } from "./fakes.ts";
 import { installSshStub, setSessionRemote } from "./ssh-stub.ts";
 
 /** hc fakes where each started terminal is a worker that answers through `behave`. */
@@ -60,7 +62,7 @@ test("do forks the conversation before its call, runs a worker in hc and returns
   const hc = await fakeHc(fake.handlers);
   t.after(() => hc.close());
   const pi = fakePi();
-  workerTools(pi.api);
+  workerTools(pi.api, ...shared(pi.api));
   const session = parentSession(dir);
   const ctx = fakeContext({ cwd: dir, session });
   const updates: string[] = [];
@@ -106,6 +108,60 @@ test("do forks the conversation before its call, runs a worker in hc and returns
   assert.match(second.argv.at(-1), /Continue your existing work/);
 });
 
+test("background releases the running workers; a finished one keeps its result; wait returns it, also again; leaving the session ends the rest", async (t) => {
+  const dir = tempDir();
+  const fake = workerHc((_env, argv) => argv.at(-1)!.includes("quick") ? { result: "quick done" } : "hang");
+  const hc = await fakeHc(fake.handlers);
+  t.after(() => hc.close());
+  const pi = fakePi();
+  const [releases, background] = shared(pi.api);
+  workerTools(pi.api, releases, background);
+  waitTool(pi.api, releases, background);
+  const notifications: string[] = [];
+  const ctx = fakeContext({ cwd: dir, session: parentSession(dir), notifications });
+  const start = (id: string, task: string) => withHc(hc, async () => {
+    let started!: () => void;
+    const starting = new Promise<void>((resolve) => { started = resolve; });
+    await pi.emit("tool_call", { toolName: "do", toolCallId: id }, ctx);
+    const call = pi.state.tools.get("do").execute(id, { task, fresh: true }, undefined, () => started(), ctx) as Promise<any>;
+    await starting;
+    return { call };
+  });
+  const release = () => pi.state.shortcuts.get(RELEASE_SHORTCUT).handler(ctx);
+  const wait = (id: string, name: string, timeout: number): Promise<any> =>
+    pi.state.tools.get("wait").execute(id, { worker: name, timeout }, undefined, undefined, ctx);
+
+  const [quick, slow] = await Promise.all([start("call-1", "Do the quick check"), start("call-2", "Investigate x")]);
+  assert.equal((await quick.call).structuredContent.state, "finished");
+  await release();
+  const moved = await slow.call;
+  const name = moved.structuredContent.worker;
+  assert.equal(moved.structuredContent.state, "background");
+  assert.match(moved.content[0].text, /\nThe user moved this worker to the background\. It was not cancelled and keeps running\./);
+  const early = await wait("w1", name, 1);
+  assert.equal(early.structuredContent.state, "timeout");
+  assert.match(early.content[0].text, /The worker still runs in the background\.$/);
+  assert.ok(!hc.calls.some((call) => call.method === "terminal.kill"), "backgrounding stops nothing");
+
+  const run = hc.calls.filter((call) => call.method === "terminal.run")[1]!.params;
+  const request = parseRequest(fs.readFileSync(artifact(run.env.PHI_WORKER, "request.json"), "utf8"));
+  fs.writeFileSync(artifact(run.env.PHI_WORKER, "result.json"), JSON.stringify({ id: request.id, timestamp: "now", result: "x is fine" }));
+  for (const id of ["w2", "w3"]) {
+    const done = await wait(id, name, 10);
+    assert.equal(done.structuredContent.state, "finished");
+    assert.equal(done.structuredContent.name, name);
+    assert.match(done.content[0].text, /^Worker do-\w+\. [^\n]*\n\nx is fine\n\nThe worker returned its result after \d+s\.$/);
+  }
+  assert.ok(notifications.some((text) => text.startsWith(`Background worker ${name} finished.`)));
+  await assert.rejects(wait("w4", "do-unknown", 1), /No background worker do-unknown: it was never moved to the background/);
+
+  const third = await start("call-3", "Investigate y");
+  await release();
+  await third.call;
+  await pi.emit("session_shutdown", { reason: "reload" }, ctx);
+  assert.ok(hc.calls.some((call) => call.method === "terminal.kill"), "leaving the session ends a background worker");
+});
+
 test("workers and forks here inherit this session's SSH target with remote folders; workers on hc machines do not", { timeout: 20_000 }, async (t) => {
   const stub = installSshStub(t);
   const project = `${stub.home}/proj`;
@@ -124,7 +180,7 @@ test("workers and forks here inherit this session's SSH target with remote folde
   });
   t.after(() => hc.close());
   const pi = fakePi();
-  workerTools(pi.api);
+  workerTools(pi.api, ...shared(pi.api));
   const ctx = fakeContext({ cwd: dir, session: parentSession(dir) });
   const call = (tool: string, id: string, params: Record<string, unknown>): Promise<any> => withHc(hc, async () => {
     await pi.emit("tool_call", { toolName: tool, toolCallId: id }, ctx);
@@ -233,7 +289,7 @@ test("a worker survives terminal reads a busy hc fails, and fails once hc stays 
 
 test("worker tools refuse undeclared arguments, folder without fresh, and resume with rank or fresh", async () => {
   const pi = fakePi();
-  workerTools(pi.api);
+  workerTools(pi.api, ...shared(pi.api));
   const tool = pi.state.tools.get("do");
   assert.throws(() => tool.prepareArguments({ task: "x", rank: 1 }), /Configure \/delegate-models/);
   assert.throws(() => tool.prepareArguments({ task: "x", folder: "y" }), /folder needs fresh/);

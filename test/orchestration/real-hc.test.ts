@@ -16,7 +16,7 @@ import { artifact, workerPrompt, type WorkerRequest } from "../../extensions/orc
 import { runWorker } from "../../extensions/orchestration/runner.ts";
 import { prepareSession, workerEntries } from "../../extensions/orchestration/session.ts";
 import waitTool from "../../extensions/orchestration/wait.ts";
-import { fakeContext, fakePi, tempDir, withEnv } from "./fakes.ts";
+import { fakeContext, fakePi, tempDir, withEnv, shared } from "./fakes.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const piCli = path.join(root, "node_modules/@earendil-works/pi-coding-agent/dist/cli.js");
@@ -65,7 +65,7 @@ test("a real worker and panel in a disposable hc core", { skip: process.env.REAL
   // Panel: a marked bash through the panel tools.
   const pi = fakePi();
   panelTools(pi.api);
-  waitTool(pi.api);
+  waitTool(pi.api, ...shared(pi.api));
   const ctx = fakeContext({ cwd });
   const tool = (name: string, params: unknown) => pi.state.tools.get(name).execute("id", params, undefined, undefined, ctx);
   await withEnv({ HC_TERMINAL_ID: parent, HC_TERMINAL_SOCKET: socket }, async () => {

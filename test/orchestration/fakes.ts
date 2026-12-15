@@ -5,6 +5,8 @@ import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import backgroundWorkers from "../../extensions/orchestration/background.ts";
+import releaseExtension from "../../extensions/orchestration/release.ts";
 
 // Every temporary file of the test process (worker artifacts, panel logs) goes here and goes at exit.
 const testTemp = fs.mkdtempSync(path.join(os.tmpdir(), "phi-orchestration-test-"));
@@ -73,6 +75,7 @@ export function fakePi() {
   const state = {
     tools: new Map<string, any>(),
     commands: new Map<string, any>(),
+    shortcuts: new Map<string, any>(),
     entries: [] as Array<{ customType: string; data: unknown }>,
     sentUserMessages: [] as Array<{ text: string; options: unknown }>,
     active: ["read", "bash", "do"] as string[],
@@ -84,7 +87,7 @@ export function fakePi() {
     on: (event: string, listener: Listener) => { handlers.set(event, [...handlers.get(event) ?? [], listener]); },
     registerTool: (tool: any) => { state.tools.set(tool.name, tool); },
     registerCommand: (name: string, command: any) => { state.commands.set(name, command); },
-    registerShortcut: () => undefined,
+    registerShortcut: (key: string, shortcut: any) => { state.shortcuts.set(key, shortcut); },
     registerProvider: () => undefined,
     events: {
       on: (event: string, listener: Listener) => {
@@ -111,6 +114,9 @@ export function fakePi() {
   }
   return { api, state, emit, bus };
 }
+
+/** The release offers and background workers that do and wait share, registered on `api`. */
+export const shared = (api: any) => [releaseExtension(api), backgroundWorkers(api)] as const;
 
 export const MODEL = { provider: "fx", id: "one", reasoning: true, contextWindow: 100_000, maxTokens: 1000 };
 
