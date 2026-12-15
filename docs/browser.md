@@ -85,6 +85,12 @@ remote) and holds the profile lock. Its private Unix socket and its log are in
 disconnects: a launched browser closes normally; a remote keeps running, with only
 Pi-opened tabs closed.
 
+The broker paces navigation, so search engines and sites see no bursts: tool
+navigations (`web_search`, `web_fetch`, `browser` with `url`) to one host start at
+least **2 seconds** apart, across all its sessions. The host includes the port,
+without `www.`. Later requests wait, in no guaranteed order. Loopback hosts are not
+paced. Each broker paces separately, so two browsers on one host do not share turns.
+
 The session that starts a broker fixes its headless and X11 display settings; a
 session with other settings gets an error, not a second browser. A broker whose
 recorded processes have exited is taken over automatically; a live one is never

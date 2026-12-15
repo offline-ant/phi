@@ -1,6 +1,7 @@
 import { readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { connectBrowser, launchBrowser } from "../core/session.ts";
 import { publicBrowserError } from "../core/process.ts";
 import type { BrowserSession, BrowserTab } from "../core/types.ts";
@@ -10,6 +11,8 @@ import { BROKER_PROTOCOL_VERSION, protocolMismatch, processAlive, receive, send,
 /** Recently used tabs per session; their union keeps broker-opened tabs alive. */
 const RECENT_TABS = 10;
 const TAB_NAME = /^[^\s\u0000-\u001f\u007f]{1,200}$/;
+/** Navigations to one remote host start at least this far apart, across all sessions of the browser. */
+const HOST_INTERVAL_MS = 2_000;
 
 /** Host (with port) without a leading www., plus the length of everything after it. */
 export function tabName(input: string): string {
@@ -62,6 +65,8 @@ export class Broker {
   // Discovery must not mistake a tab still being opened by the broker for a human tab.
   private entriesQueue: Promise<unknown> = Promise.resolve();
   private nextLease = 1;
+  /** Earliest start of the next navigation, per host. */
+  private readonly hostTurns = new Map<string, number>();
   private idle?: ReturnType<typeof setTimeout>;
   private stopping?: Promise<void>;
 
@@ -176,6 +181,7 @@ export class Broker {
     if (!lease) throw new Error("This call no longer holds the tab.");
     const entry = lease.entry;
     if (this.entries.get(entry.id) !== entry) throw new BrokerError("The tab was closed.", "tab-closed");
+    if (request.method === "navigate" || request.method === "navigateForFetch") await this.pace(request.params.url, signal);
     const tab = await (await this.connection()).tab(entry.id);
     try {
       if (request.method === "navigate") return await tab.navigate(request.params.url, { signal, timeoutMs: request.params.timeoutMs });
@@ -188,6 +194,17 @@ export class Broker {
     } finally {
       if (tab.closed) this.remove(entry);
     }
+  }
+
+  /** Waits for this host's turn so search engines and sites see no bursts. Loopback hosts are local and not paced. */
+  private async pace(url: string, signal: AbortSignal): Promise<void> {
+    let host: string;
+    try { host = new URL(url).host.replace(/^www\./, ""); } catch { return; }
+    if (!host || /^(localhost|127\.[\d.]+|\[::1\])(:\d+)?$/.test(host)) return;
+    const now = Date.now();
+    const start = Math.max(now, this.hostTurns.get(host) ?? 0);
+    this.hostTurns.set(host, start + HOST_INTERVAL_MS);
+    await delay(start - now, undefined, { signal });
   }
 
   private connection(): Promise<BrowserSession> {
