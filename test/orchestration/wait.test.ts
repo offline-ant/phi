@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import waitTool from "../../extensions/orchestration/wait.ts";
-import { RELEASE_SHORTCUT } from "../../extensions/orchestration/release.ts";
+import { CACHE_RELEASE_MS, RELEASE_SHORTCUT } from "../../extensions/orchestration/release.ts";
 import { fakeContext, fakePi, tempDir, shared } from "./fakes.ts";
 
 test("a file wait reads a file renamed over its path from the start", { timeout: 20_000 }, async () => {
@@ -57,20 +57,40 @@ test("the release shortcut releases every running wait at once", async () => {
   assert.deepEqual((await Promise.all(waiting)).map((result) => result.structuredContent.state), ["released", "released"]);
 });
 
-test("later calls of a released script are released as they start, until the script ends", async () => {
+test("later calls of a released script fail, so a loop over them cannot spin, until the script ends", async () => {
   const pi = fakePi();
   waitTool(pi.api, ...shared(pi.api));
   const ctx = fakeContext({ cwd: tempDir() });
   const wait = async (id: string, script: string): Promise<{ result: Promise<any> }> => {
     await pi.emit("tool_call", { toolName: "wait", toolCallId: id, parentToolCallId: script }, ctx);
-    return { result: pi.state.tools.get("wait").execute(id, { pid: process.pid, timeout: 2 }, undefined, undefined, ctx) };
+    return { result: (async () => pi.state.tools.get("wait").execute(id, { pid: process.pid, timeout: 2 }, undefined, undefined, ctx))() };
   };
   await pi.emit("tool_call", { toolName: "code", toolCallId: "s1" }, ctx);
   const first = await wait("s1/1", "s1");
   await pi.state.shortcuts.get(RELEASE_SHORTCUT).handler(ctx);
   assert.equal((await first.result).structuredContent.state, "released");
-  assert.equal((await (await wait("s1/2", "s1")).result).structuredContent.state, "released");
+  await assert.rejects((await wait("s1/2", "s1")).result, /^Error: Not started: this script was released by the user\. End it\.$/);
   await pi.emit("tool_execution_end", { toolCallId: "s1" }, ctx);
   await pi.emit("tool_call", { toolName: "code", toolCallId: "s2" }, ctx);
   assert.equal((await (await wait("s2/1", "s2")).result).structuredContent.state, "timeout");
+});
+
+test("a running wait returns 45 minutes after the last model response, before the prompt cache expires", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const pi = fakePi();
+  waitTool(pi.api, ...shared(pi.api));
+  const ctx = fakeContext({ cwd: tempDir() });
+  await pi.emit("message_end", { message: { role: "assistant" } }, ctx);
+  t.mock.timers.tick(CACHE_RELEASE_MS - 60_000);
+  let settled = false;
+  const waiting = pi.state.tools.get("wait").execute("w1", { pid: process.pid, timeout: 3600 }, undefined, undefined, ctx)
+    .finally(() => { settled = true; });
+  t.mock.timers.tick(59_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(!settled, "the wait runs on until the release time");
+  t.mock.timers.tick(1000);
+  const result = await waiting;
+  assert.equal(result.structuredContent.state, "released");
+  assert.equal(result.content[0].text, "Released before the prompt cache expires after 1m00s.\n\n"
+    + "Nothing was stopped or cancelled. Wait again to keep waiting.");
 });

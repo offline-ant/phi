@@ -11,7 +11,7 @@ import { localMachine } from "./machine.ts";
 import { commandOutput, lastPromptMark, logSize, outputSince, promptReporting, scanOutput, type Log, type ScanOutcome } from "./panel-output.ts";
 import { agentTurnEnded, panelState, requirePanel, saveCursor, validateName, type Panel } from "./panels.ts";
 import { requireHc } from "./place.ts";
-import type { Releases } from "./release.ts";
+import type { Release, ReleaseReason, Releases } from "./release.ts";
 import { renderCall } from "./render.ts";
 
 const POLL_MS = 500;
@@ -20,7 +20,7 @@ const PROGRESS_MS = 5000;
 const MAX_TIMEOUT_SECONDS = 24 * 60 * 60;
 
 type Outcome = ScanOutcome | { kind: "idle"; status?: number } | { kind: "turn"; state: string } | { kind: "exited"; status?: number }
-  | { kind: "finished" } | { kind: "released" } | { kind: "timeout" };
+  | { kind: "finished" } | { kind: "released"; reason: ReleaseReason } | { kind: "timeout" };
 
 export function duration(ms: number): string {
   const seconds = Math.round(ms / 1000);
@@ -38,7 +38,7 @@ function describe(outcome: Outcome): string {
     case "turn": return `The agent's turn ended (${outcome.state})`;
     case "exited": return `Exited${outcome.status !== undefined ? ` with code ${outcome.status}` : ""}`;
     case "finished": return "The worker returned its result";
-    case "released": return "Released: the user stopped waiting";
+    case "released": return outcome.reason === "user" ? "Released: the user stopped waiting" : "Released before the prompt cache expires";
     case "timeout": return "Timed out";
   }
 }
@@ -58,7 +58,7 @@ export default function waitTool(pi: ExtensionAPI, releases: Releases, backgroun
   pi.registerTool({
     name: "wait",
     label: "Wait",
-    description: "Wait until a panel, log file, process or background worker is ready instead of sleeping. Returns at the first of: a line matching `match` (JavaScript regex) in new output; a panel's shell or gdb returning to its prompt; an agent in a panel (one hc reports status for, such as Pi) ending the turn panel_send started; the panel's or pid's process exiting; the worker's result; the user stopping the wait (`released`: nothing was stopped); or `timeout` seconds. "
+    description: "Wait until a panel, log file, process or background worker is ready instead of sleeping. Returns at the first of: a line matching `match` (JavaScript regex) in new output; a panel's shell or gdb returning to its prompt; an agent in a panel (one hc reports status for, such as Pi) ending the turn panel_send started; the panel's or pid's process exiting; the worker's result; the user stopping the wait (`released`: nothing was stopped); 45 min after your last response, to keep the prompt cache (`released`: wait again); or `timeout` seconds. "
       + "Returns the new output and the outcome; a timeout is a result, not an error. A panel already idle at its prompt answers at once. "
       + "For a panel, new output is what no earlier panel_send or wait result returned. "
       + "A shell or gdb in a panel is seen back at its prompt only through OSC 133 marks (see panel_start). "
@@ -77,7 +77,7 @@ export default function waitTool(pi: ExtensionAPI, releases: Releases, backgroun
       output: Type.String({ description: "Output no earlier result returned." }),
       truncated: Type.Boolean(),
       state: Type.Union([Type.Literal("matched"), Type.Literal("prompt"), Type.Literal("idle"), Type.Literal("exited"), Type.Literal("finished"), Type.Literal("released"), Type.Literal("timeout")], {
-        description: "idle: already at the prompt when the wait started. finished: the worker returned; output is its result. released: the user stopped the wait; what it followed goes on.",
+        description: "idle: already at the prompt when the wait started. finished: the worker returned; output is its result. released: the user or the prompt cache limit stopped the wait; what it followed goes on.",
       }),
       exit_code: Type.Optional(Type.Integer()),
       matched_line: Type.Optional(Type.String()),
@@ -91,14 +91,14 @@ export default function waitTool(pi: ExtensionAPI, releases: Releases, backgroun
       if (sources.length !== 1) throw new Error("Supply exactly one of panel, file, pid, or worker.");
       const release = releases.offer(id, "wait", ctx);
       try {
-        return await follow(params, release.signal, signal, onUpdate, ctx);
+        return await follow(params, release, signal, onUpdate, ctx);
       } finally {
         release.end();
       }
     },
   });
 
-  async function follow(params: Params, released: AbortSignal, signal: AbortSignal | undefined, onUpdate: AgentToolUpdateCallback<unknown> | undefined, ctx: ExtensionContext) {
+  async function follow(params: Params, release: Release, signal: AbortSignal | undefined, onUpdate: AgentToolUpdateCallback<unknown> | undefined, ctx: ExtensionContext) {
     let regex: RegExp | undefined;
     try { regex = params.match === undefined ? undefined : new RegExp(params.match); }
     catch (error) { throw new Error(`Invalid match regex: ${error instanceof Error ? error.message : String(error)}`); }
@@ -117,6 +117,11 @@ export default function waitTool(pi: ExtensionAPI, releases: Releases, backgroun
     let agentPanel = false;
     let followed: fs.Stats | undefined;
     let result: Awaited<ReturnType<BackgroundWorkers["get"]>> | undefined;
+    const released = release.signal;
+    const releasedOutcome = (): Outcome | undefined => {
+      const reason = release.reason();
+      return reason && { kind: "released", reason };
+    };
     const scan = async (after: number | undefined) => {
       const result = await scanOutput(log!, offset, regex, after, signal);
       offset = result.next;
@@ -134,12 +139,12 @@ export default function waitTool(pi: ExtensionAPI, releases: Releases, backgroun
       const stop = signal ? AbortSignal.any([signal, released]) : released;
       result = await Promise.race([outcomeOf, delay(deadline - Date.now(), undefined, { signal: stop }).then(() => undefined, () => undefined)]);
       signal?.throwIfAborted();
-      outcome = result ? { kind: "finished" } : released.aborted ? { kind: "released" } : { kind: "timeout" };
+      outcome = result ? { kind: "finished" } : releasedOutcome() ?? { kind: "timeout" };
     } else if (params.pid !== undefined) {
       if (regex) throw new Error("match is not supported with pid; wait for a panel or file instead.");
       source = `pid ${params.pid}`;
       while (processExists(params.pid) && !released.aborted && Date.now() < deadline) await delay(POLL_MS, undefined, { signal });
-      outcome = processExists(params.pid) ? released.aborted ? { kind: "released" } : { kind: "timeout" } : { kind: "exited" };
+      outcome = processExists(params.pid) ? releasedOutcome() ?? { kind: "timeout" } : { kind: "exited" };
     } else if (params.file !== undefined) {
       if (!regex) throw new Error("A file wait needs match: a file has no prompt or exit to wait for.");
       const file = path.resolve(ctx.cwd, params.file.replace(/^~(?=\/|$)/, os.homedir()));
@@ -200,7 +205,8 @@ export default function waitTool(pi: ExtensionAPI, releases: Releases, backgroun
           break;
         }
       }
-      if (released.aborted) { outcome = { kind: "released" }; break; }
+      outcome = releasedOutcome();
+      if (outcome) break;
       if (Date.now() >= deadline) { outcome = { kind: "timeout" }; break; }
       if (Date.now() - lastProgress >= PROGRESS_MS) {
         lastProgress = Date.now();
@@ -219,13 +225,15 @@ export default function waitTool(pi: ExtensionAPI, releases: Releases, backgroun
     // Right after panel_send, drop the echoed line as panel_send does.
     const text = result ? result.content.map((block) => block.type === "text" ? block.text : "").join("\n") : !log ? "" : input !== undefined ? await commandOutput(log, input, stop, signal) : await outputSince(log, start <= stop ? start : 0, stop, signal);
     const { content: output, truncated } = truncateTail(text);
+    // Such a match can never come: the output went to an earlier result.
+    if (outcome.kind === "idle" && regex && !output.trim()) throw new Error(`${source} is idle at its prompt with no new output; an earlier panel_send or wait result returned it.`);
     const reporting = outcome.kind === "timeout" && panel && !regex && !agentPanel
       ? await promptReporting(log!, await logSize(log!, signal), panel.input, signal) : undefined;
     const warning = reporting && reporting.kind !== "prompt"
       ? "No OSC 133 prompt marks were seen, so wait without match ends only at an exit or the timeout (see panel_start)." : undefined;
     const status = "status" in outcome ? outcome.status : undefined;
     const note = params.worker !== undefined && !result ? "The worker still runs in the background."
-      : outcome.kind === "released" ? "Nothing was stopped or cancelled." : undefined;
+      : outcome.kind === "released" ? `Nothing was stopped or cancelled.${outcome.reason === "cache" ? " Wait again to keep waiting." : ""}` : undefined;
     return {
       ...result?.isError && { isError: true },
       content: [{ type: "text" as const, text: [output, truncated ? "Output truncated to its last lines." : undefined, `${describe(outcome)} after ${duration(elapsedMs)}.`, warning, note].filter(Boolean).join("\n\n") }],

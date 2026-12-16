@@ -7,7 +7,7 @@ import { SnapshotStore } from "../../extensions/browser/snapshots.ts";
 import { sessionSnapshotDirectory } from "../../extensions/browser/snapshot-copy.ts";
 import workerTools, { WORKER_ENTRY } from "../../extensions/orchestration/workers.ts";
 import waitTool from "../../extensions/orchestration/wait.ts";
-import { RELEASE_SHORTCUT } from "../../extensions/orchestration/release.ts";
+import { CACHE_RELEASE_MS, RELEASE_SHORTCUT } from "../../extensions/orchestration/release.ts";
 import { artifact, parseRequest, type WorkerResult } from "../../extensions/orchestration/protocol.ts";
 import { runWorker } from "../../extensions/orchestration/runner.ts";
 import { localMachine } from "../../extensions/orchestration/machine.ts";
@@ -160,6 +160,26 @@ test("background releases the running workers; a finished one keeps its result; 
   await third.call;
   await pi.emit("session_shutdown", { reason: "reload" }, ctx);
   assert.ok(hc.calls.some((call) => call.method === "terminal.kill"), "leaving the session ends a background worker");
+});
+
+test("a running worker moves to the background 45 minutes after the last model response, before the prompt cache expires", async (t) => {
+  const dir = tempDir();
+  const fake = workerHc(() => "hang");
+  let started!: () => void;
+  const starting = new Promise<void>((resolve) => { started = resolve; });
+  const hc = await fakeHc({ ...fake.handlers, "terminal.run": (params: any) => { const record = fake.handlers["terminal.run"](params); started(); return record; } });
+  t.after(() => hc.close());
+  const pi = fakePi();
+  workerTools(pi.api, ...shared(pi.api));
+  const ctx = fakeContext({ cwd: dir, session: parentSession(dir) });
+  t.mock.timers.enable({ apis: ["Date"] });
+  await pi.emit("message_end", { message: { role: "assistant" } }, ctx);
+  t.mock.timers.setTime(Date.now() + CACHE_RELEASE_MS);
+  const moved: any = await withHc(hc, () => pi.state.tools.get("do").execute("call-1", { task: "Investigate x", fresh: true }, undefined, undefined, ctx));
+  assert.equal(moved.structuredContent.state, "background");
+  assert.match(moved.content[0].text, /\nMoved to the background before the prompt cache expires\. It was not cancelled and keeps running\./);
+  await starting;
+  await pi.emit("session_shutdown", { reason: "reload" }, ctx);
 });
 
 test("workers and forks here inherit this session's SSH target with remote folders; workers on hc machines do not", { timeout: 20_000 }, async (t) => {

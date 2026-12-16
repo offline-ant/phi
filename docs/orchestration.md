@@ -69,8 +69,13 @@ extends the parent's and can reuse its prompt cache.
   Ctrl+Alt+B (`release.ts`). It releases every running call at once, also calls
   made from scripts: each running `do` returns (`state: "background"`) and leaves
   its worker running, each running `wait` returns `released`. Calls that already
-  returned keep their results; calls a released script starts later are
-  released as they start, until the script ends. `wait({worker})` returns do's result
+  returned keep their results; `do` and `wait` calls a released script starts later
+  fail until the script ends, so a loop over them ends instead of spinning.
+  The same release happens by itself 45 minutes after the last model response.
+  Claude's prompt cache lives one hour after a request; a request after that writes the
+  whole context again, at about 20 times the price of reading it. In our session logs,
+  misses rose above their base rate from 46 minutes. Pi's own cache warming cannot
+  cover this: the Claude Agent provider refuses replayed requests. `wait({worker})` returns do's result
   (`state: "finished"`), again on later calls. The footer counts background workers,
   and you get a notification when one finishes or waits for you. Pi replaces
   extensions on reload and session switches, so leaving the session ends the
@@ -105,10 +110,12 @@ warning, once per panel and program.
 
 `wait({panel|file|pid|worker, match?, timeout})` returns at a matching line, a
 panel's prompt, the end of a panel agent's turn, an exit (with hc's exit code), a
-background worker's result, **Continue** (`released`: nothing is stopped), or
-the timeout (a result, not an error). `timeout` is in seconds. `file` and `pid` are on
+background worker's result, **Continue** or the prompt cache limit (`released`:
+nothing is stopped; see [Workers](#workers)), or the timeout (a result, not an error). `timeout` is in seconds. `file` and `pid` are on
 this machine. A file wait reads text appended after the call, and reads a file
-truncated or renamed over the path (an atomic write) again from its start.
+truncated or renamed over the path (an atomic write) again from its start. A `match`
+on a panel already idle at its prompt with no new output fails: an earlier
+`panel_send` or `wait` result returned that output.
 
 ## Forks
 

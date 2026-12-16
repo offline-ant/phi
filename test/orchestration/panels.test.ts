@@ -70,6 +70,8 @@ test("panels run a marked shell: send returns a command's output and status, wai
     assert.equal(sent.structuredContent.state, "finished", sent.content[0].text);
     assert.equal(sent.structuredContent.output, "one\ntwo");
     assert.equal(sent.structuredContent.exit_code, 1);
+    await assert.rejects(tool("wait", { panel: "sh", match: "^two$", timeout: 5 }),
+      /^Error: panel sh is idle at its prompt with no new output; an earlier panel_send or wait result returned it\.$/);
 
     const running = await tool("panel_send", { name: "sh", text: "sleep 2.5; echo late" });
     assert.equal(running.structuredContent.state, "running", "longer than the follow window");
