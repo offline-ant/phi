@@ -8,7 +8,7 @@ made from its shipped `main` layout and `tabs` and `pane` mods (Herdr app 0.1.18
 |---|---|
 | `layouts/phi.json` | Herdr's `main` layout with `phi-tabs` as the tab bar, `phi-pane` as the pane header, `phi-spaces` as the spaces list, `phi-agents` as the agents list, `phi-chrome` as the sidebar's top bar and footer, `phi-menu` as the pane right-click menu, and only the Files side panel (no Changes) |
 | `mods/phi-spaces/` | Herdr's `spaces` list without the "Spaces +" header and this computer's group while another machine is known ([below](#this-computers-spaces)); right-click opens `phi-menu` |
-| `mods/phi-agents/` | Herdr's `agents` list; right-click on an agent opens `phi-menu`'s agent menu ([below](#fork)); sub-agent rows show a phi worker's task title (`phi.title`) or a panel's name (`phi.name`) instead of the program |
+| `mods/phi-agents/` | Herdr's `agents` list with [heavy commands](#heavy-commands); right-click on an agent opens `phi-menu`'s agent menu ([below](#fork)); sub-agent rows show a phi worker's task title (`phi.title`) or a panel's name (`phi.name`) instead of the program |
 | `mods/phi-menu/` | Herdr's context menus without the worktree items, with Fork for Pi agents ([below](#fork)) |
 | `mods/phi-new-menu/` | Herdr's new menu (terminal, agents, new space) without the worktree items |
 | `mods/phi-chrome/` | Herdr's `workspace-chrome` with a monitor button before the sidebar toggle that shows or hides them |
@@ -29,6 +29,19 @@ as a sibling: a new tab in the same space, listed as an agent of its own. The me
 so it works while the agent works (the fork then starts from the last finished message) and
 leaves its draft alone. A dialog open in that Pi takes the key instead. The agent menu also has
 Rename and Close (its pane); a sub-agent without a pane has no menu.
+
+## Heavy commands
+
+For [`bash({heavy: true})`](../docs/extensions.md#safety), a green play icon
+replaces the spinner while running and an amber clock while queued. The time
+is for the current phase. Hover for the command summary, execution host and
+elapsed time to the second. The header counts commands across connected
+machines, including folded workers. A script can have several calls at once:
+the row shows the running one first, and the tooltip lists them all.
+
+Pi publishes changes in the hc terminal label `phi.heavy`. Since hc stores
+labels, Pi sends a short command name, not the command line. The sidebar
+does not inspect shell output or track external lock wrappers.
 
 ## Usage chip
 
@@ -87,6 +100,6 @@ Herdr never updates copies. After a Herdr app update, diff its shipped
 ## License
 
 `mods/phi-tabs/` (except `usage.js`), `mods/phi-pane/` (except `dictation.js` and `mic.svg`),
-`mods/phi-spaces/`, `mods/phi-chrome/`, `mods/phi-agents/`, `mods/phi-menu/`, `mods/phi-new-menu/`
+`mods/phi-spaces/`, `mods/phi-chrome/`, `mods/phi-agents/` (except `play.svg`), `mods/phi-menu/`, `mods/phi-new-menu/`
 and `layouts/phi.json` are modified copies of Herdr app files under the
 [Apache License 2.0](LICENSE); the rest is phi's MIT.

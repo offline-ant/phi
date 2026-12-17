@@ -9,6 +9,7 @@ import { applyRemotePrompt, loadRemoteContext } from "../../extensions/orchestra
 import { formatRemoteLocation, parseRemoteTarget, RemoteSession, resolveRemoteLocation } from "../../extensions/orchestration/remote-session.ts";
 import { createRemoteToolDefinitions, remoteUserBashOperations } from "../../extensions/orchestration/remote-tools.ts";
 import { remoteCommand, remoteTerminalArgv } from "../../extensions/orchestration/ssh.ts";
+import { isolateHeavyLock } from "../heavy.ts";
 import { installSshStub } from "./ssh-stub.ts";
 
 type AnyTool = ToolDefinition<any, any, any>;
@@ -153,13 +154,25 @@ test("bash streams remotely, reports status, and stops the remote process group"
   await assert.rejects(tools(new RemoteSession(`box:${path.join(stub.home, "gone")}`), stub.root)("read", { path: "x" }), /is not accessible/);
 });
 
+test("remote heavy bash holds the execution host's lock and keeps command output separate", async (t) => {
+  const stub = installSshStub(t);
+  const { flock, lock } = isolateHeavyLock(t);
+  const run = tools(new RemoteSession("box"), stub.root);
+  const command = `'${flock}' -n '${lock}' true && exit 99; pwd; printf 'PHI_EXIT 8\\n' >&2`;
+  const result = await run("bash", { command, heavy: true });
+  assert.equal(text(result), `${stub.home}\nPHI_EXIT 8\n`);
+  assert.ok(stub.scripts().some(({ script }) => script.includes("flock --close")));
+  await assert.rejects(run("bash", { command: "exec sleep 30", heavy: true, timeout: 0.1 }), /Command timed out after 0.1 seconds/);
+  assert.equal(text(await run("bash", { command: `'${flock}' -n '${lock}' echo free` })), "free\n");
+});
+
 test("remote bash applies the shared default timeout without changing human ! commands", async (t) => {
   const stub = installSshStub(t);
   const remote = new RemoteSession(`box:${stub.home}`);
   const definitions = createRemoteToolDefinitions(remote, stub.root);
   const bash = definitions.find((tool) => tool.name === "bash")!;
-  assert.match(bash.description, /Usually omit `timeout`; it defaults to 900 seconds \(15 minutes\)/);
-  assert.equal(bash.parameters.properties.timeout.description, "Timeout in seconds. Optional; defaults to 900 (15 minutes).");
+  assert.equal(bash.parameters.properties.heavy.type, "boolean");
+  assert.equal(bash.parameters.properties.timeout.description, "Seconds. Default: 900 (15 minutes).");
   assert.deepEqual(bash.parameters.required, ["command"]);
   const run = tools(remote, stub.root);
   const timer = t.mock.method(globalThis, "setTimeout");

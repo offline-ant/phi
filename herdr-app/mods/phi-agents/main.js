@@ -1,7 +1,7 @@
 // phi: modified from Herdr app 0.1.20's shipped `agents` mod (Apache-2.0, see ../../LICENSE).
 // Changes: right-click on an agent with a pane opens phi-menu's agent menu (Fork, Rename, Close);
 // a sub-agent row without an hc name shows phi's `phi.title` label (a worker's task title), else
-// its `phi.name` label (a panel's name).
+// its `phi.name` label (a panel's name). Heavy bash calls replace the spinner with a timed badge.
 
 // Agents in grouped or priority views; parents take their most urgent sub-agent's place.
 
@@ -82,6 +82,33 @@ function duration(ms) {
   if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);
   return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
+}
+
+// One snapshot per terminal. Count commands, not rows: a script can queue several,
+// and a pinned worker can appear in both the tree and the pinned section.
+function heavyActivity(all, now) {
+  const rows = new Map();
+  let running = 0, queued = 0;
+  for (const t of all) {
+    const label = t.labels?.["phi.heavy"];
+    if (!label || t.state !== "live" || t.status !== "working") continue;
+    let data;
+    try { data = JSON.parse(label); } catch { continue; }
+    // A terminal can outlive Pi. Ignore a previous process's label on restart.
+    if (!data || data.pid !== (t.foreground?.pid ?? t.pid) || typeof data.host !== "string"
+      || !Array.isArray(data.jobs) || !data.jobs.length
+      || !data.jobs.every(j => typeof j?.command === "string" && typeof j.running === "boolean" && Number.isFinite(j.since))) continue;
+    const jobs = data.jobs;
+    const first = jobs.find(j => j.running) ?? jobs[0];
+    const tooltip = jobs.map(j => {
+      if (j.running) running++; else queued++;
+      const seconds = Math.max(0, Math.floor((now - j.since) / 1000));
+      return `${j.running ? "Running" : "Queued"} ${Math.floor(seconds / 60)}m ${seconds % 60}s · ${j.command} · ${data.host}`;
+    }).join("\n");
+    const ms = Math.max(0, now - first.since);
+    rows.set(t.address, { running: first.running, elapsed: ms < 60000 ? `${Math.floor(ms / 1000)}s` : duration(ms), tooltip });
+  }
+  return { rows, running, queued };
 }
 
 // The agent's icon from the app's program table: a one-color glyph or a picture.
@@ -215,11 +242,19 @@ export default class Agents extends View {
         .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
       .child(div().flex_1().truncate().text_color(on ? t.foreground : t.muted).child(k.name || k.labels?.["phi.title"] || k.labels?.["phi.name"] || k.template || k.program?.name || k.address))
-      .child(this.status(t, { status: st }, compact));
+      .child(this.status(t, { address: k.address, status: st }, compact));
   }
 
   // compact: a ! for blocked where a header already says "Needs you".
-  status(t, a, compact = false) {
+  status(t, a, compact = false, rail = false) {
+    const job = this.heavy.rows.get(a.address);
+    if (job && a.status === "working") {
+      const color = job.running ? t.ansi2 : t.ansi3;
+      return h_flex().id(`heavy-${a.address}`).flex_none().items_center().gap(4)
+        .tooltip(job.tooltip).accessibility_label(job.tooltip)
+        .child(svg(job.running ? "mods/phi-agents/play.svg" : "mods/workspace-chrome/clock.svg").size(13).text_color(color))
+        .when(!rail, el => el.text_size(11).text_color(color).child(job.elapsed));
+    }
     const color = t[a.status] ?? t.dim;
     if (a.status === "working") return svg("mods/workspace-chrome/spinner.svg").size(12).mx(1).flex_none().text_color(t.working).spin(900);
     if (a.status === "blocked" && compact) return div().size(14).flex_none().rounded(4).bg(t.blocked + "26").text_size(10.5).font_bold().text_color(t.blocked).flex().items_center().justify_center().child("!");
@@ -242,6 +277,13 @@ export default class Agents extends View {
     const shown = focused()?.agent;
     const now = Date.now();
     this.track(list, now);
+    this.heavy = heavyActivity(all, now);
+    if (this.heavy.rows.size && !this.heavyTimer) {
+      this.heavyTimer = cx.timer.every(1000, cx => cx.notify());
+    } else if (!this.heavy.rows.size && this.heavyTimer) {
+      this.heavyTimer.cancel();
+      this.heavyTimer = null;
+    }
     // A kept sub-agent (one with a pane) is in agents() too: where a tree shows
     // it, it gets no row of its own, unless it's pinned.
     const nested = new Set(collapsed ? [] : list.flatMap((a) => this.tree(all, a.address).map((s) => s.t.address)));
@@ -331,7 +373,7 @@ export default class Agents extends View {
           .on_click(() => run("pane.focus", { pane: a.pane }))
           .on_mouse_down("right", () => agentMenu(a.address, a.pane))
           .child(div().flex_1().min_w(0).whitespace_nowrap().text_right().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1)))
-          .child(h_flex().w(14).flex_none().items_center().justify_center().child(this.status(t, a, true)));
+          .child(h_flex().w(14).flex_none().items_center().justify_center().child(this.status(t, a, true, true)));
       }
       const when = this.since(a);
       const idle = a.status === "idle" && !a.focused;
@@ -387,7 +429,7 @@ export default class Agents extends View {
         .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
         .when(subs.length > 0, el => el.child(fold(a, subs)))
         .when(this.hovered === a.address, el => el.child(pin))
-        .when(this.hovered !== a.address && Boolean(when), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - when))))
+        .when(this.hovered !== a.address && Boolean(when) && !this.heavy.rows.has(a.address), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - when))))
         .child(this.status(t, a, byPriority && !isPinned));
     };
 
@@ -450,6 +492,8 @@ export default class Agents extends View {
             .items_center()
             .justify_between()
             .child(div().text_size(11.5).font_medium().text_color(t.dim).child("Agents"))
+            .when(this.heavy.rows.size > 0, el => el.child(div().min_w(0).truncate().text_size(11).text_color(t.muted)
+              .child(`${this.heavy.running} heavy · ${this.heavy.queued} queued`)))
             .child(
               div()
                 .id("ag-sort")

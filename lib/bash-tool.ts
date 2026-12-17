@@ -1,26 +1,42 @@
-// Core `bash` whose omitted timeout is 900 seconds instead of none; local (safety) and SSH (orchestration) bash share it.
-import { createBashToolDefinition, type BashToolOptions } from "@earendil-works/pi-coding-agent";
+// Pi's bash with a default timeout and optional host-wide serialization, local or over SSH.
+import { createBashToolDefinition, type BashToolDetails, type BashToolOptions, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { heavyOperations } from "./bash-exec.ts";
+import { heavyStatus } from "./heavy-status.ts";
 
 export const DEFAULT_TIMEOUT_SECONDS = 900;
 
-export function bashToolDefinition(cwd: string, options?: BashToolOptions): ReturnType<typeof createBashToolDefinition> {
+export function bashToolDefinition(cwd: string, options: BashToolOptions = {}, destination?: string) {
   const base = createBashToolDefinition(cwd, options);
-  const timeout = {
-    ...base.parameters.properties.timeout,
-    description: `Timeout in seconds. Optional; defaults to ${DEFAULT_TIMEOUT_SECONDS} (15 minutes).`,
-  };
-  return {
+  const parameters = Type.Object({
+    ...base.parameters.properties,
+    timeout: Type.Optional(Type.Number({ description: `Seconds. Default: ${DEFAULT_TIMEOUT_SECONDS} (15 minutes).` })),
+    heavy: Type.Optional(Type.Boolean({ description: "One heavy command at a time per execution host. Queue time does not count toward the timeout. Run only the expensive command, in the foreground." })),
+  });
+  const tool: ToolDefinition<typeof parameters, BashToolDetails | undefined> = {
     ...base,
-    description: `${base.description} Usually omit \`timeout\`; it defaults to ${DEFAULT_TIMEOUT_SECONDS} seconds (15 minutes). Set it explicitly when a command needs a different limit.`,
-    parameters: {
-      ...base.parameters,
-      properties: {
-        ...base.parameters.properties,
-        timeout,
-      },
-    },
-    execute(toolCallId, params, signal, onUpdate, ctx) {
-      return base.execute(toolCallId, { ...params, timeout: params.timeout ?? DEFAULT_TIMEOUT_SECONDS }, signal, onUpdate, ctx);
+    description: `${base.description} Set \`heavy: true\` for commands likely to load CPU or disk for over 30 seconds, such as builds, test suites or large scans.`,
+    parameters,
+    async execute(toolCallId, { command, timeout = DEFAULT_TIMEOUT_SECONDS, heavy }, signal, onUpdate, ctx) {
+      const args = { command, timeout };
+      if (!heavy) return base.execute(toolCallId, args, signal, onUpdate, ctx);
+      if (!Number.isFinite(timeout) || timeout <= 0 || timeout * 1000 > 2_147_483_647) throw new Error("Invalid timeout");
+      const key = `heavy-lock:${toolCallId}`;
+      const clear = () => { if (ctx.hasUI) ctx.ui.setStatus(key, undefined); };
+      const status = heavyStatus(command, destination);
+      try {
+        const operations = heavyOperations(options, () => {
+          clear();
+          status?.acquired();
+        });
+        const locked = createBashToolDefinition(cwd, { ...options, operations });
+        if (ctx.hasUI) ctx.ui.setStatus(key, "Waiting for heavy lock");
+        return await locked.execute(toolCallId, args, signal, onUpdate, ctx);
+      } finally {
+        status?.finish();
+        clear();
+      }
     },
   };
+  return tool;
 }

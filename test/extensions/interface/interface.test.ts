@@ -15,6 +15,7 @@ import { Type } from "typebox";
 import interfaceArea, { PREAMBLE } from "../../../extensions/interface/index.ts";
 import safety from "../../../extensions/safety/index.ts";
 import { recordedInterface } from "../../../lib/interface.ts";
+import { isolateHeavyLock } from "../../heavy.ts";
 
 const SELECTION = ["read", "bash", "edit", "write", "do", "finish", "dev-search", "codemode"];
 const finish = (code: string, id: string) => fauxAssistantMessage(fauxToolCall("code", { code }, { id }), { stopReason: "toolUse" });
@@ -23,7 +24,7 @@ const finish = (code: string, id: string) => fauxAssistantMessage(fauxToolCall("
  * A Pi SDK session with the interface area, Pi's built-in codemode, a faux model and stand-ins for
  * phi's tools. Like phi's `/tools`, a later extension applies a saved selection without `code` on input.
  */
-async function fixture(t: TestContext, steps: AssistantMessage[], options: { flag?: string; sessionFile?: string } = {}) {
+async function fixture(t: TestContext, steps: AssistantMessage[], options: { flag?: string; sessionFile?: string; selection?: string[] } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "phi-interface-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const agentDir = path.join(directory, "agent");
@@ -48,7 +49,7 @@ async function fixture(t: TestContext, steps: AssistantMessage[], options: { fla
       name: "dev-search", label: "dev-search", description: "Search, as an MCP tool with a hyphen.", parameters: Type.Object({}),
       async execute() { return { content: [{ type: "text", text: "started" }], details: {} }; },
     });
-    pi.on("input", () => { pi.setActiveTools(SELECTION); });
+    pi.on("input", () => { pi.setActiveTools(options.selection ?? SELECTION); });
   };
   const modelRuntime = await ModelRuntime.create({
     credentials: new InMemoryCredentialStore(), modelsPath: null,
@@ -107,6 +108,7 @@ test("a new session is minimal: bash and code, the short preamble, and descripti
   const system = systemText(first!);
   assert.ok(system.startsWith(PREAMBLE), system);
   assert.doesNotMatch(system, /<rules>|DO-GUIDELINE/);
+  assert.match(tools.get("bash")!.description, /heavy: true.*30 seconds/);
   const code = tools.get("code")!;
   assert.match(code.description, /Tools: .*\bdo\b/);
   assert.match(code.description, /\bdev_search\b/, "tools are listed by their script names");
@@ -117,6 +119,13 @@ test("a new session is minimal: bash and code, the short preamble, and descripti
   const result = JSON.stringify(second!.messages.find((message) => message.role === "toolResult"));
   assert.match(result, /Run part of this task in a worker/);
   assert.doesNotMatch(result, /DO-GUIDELINE/);
+});
+
+test("a session without bash gets no heavy lock instructions", async (t) => {
+  const { session, requests } = await fixture(t, [fauxAssistantMessage("hi")], { flag: "full", selection: ["read", "codemode"] });
+  await session.prompt("hi");
+  assert.ok(!declared(requests[0]!).has("bash"));
+  assert.doesNotMatch(systemText(requests[0]!), /heavy: true|One heavy command/);
 });
 
 test("a nested call that ends the run ends it after the script, unless the script fails", async (t) => {
@@ -135,6 +144,7 @@ test("--interface full records full; a resume without the flag keeps it", async 
   const tools = declared(full.requests[0]!);
   assert.ok(tools.has("codemode") && tools.has("read") && !tools.has("code"), [...tools.keys()].join(","));
   assert.doesNotMatch(systemText(full.requests[0]!), /You have two tools/);
+  assert.match(tools.get("bash")!.description, /heavy: true.*30 seconds/);
   const file = full.session.sessionManager.getSessionFile()!;
 
   const resumed = await fixture(t, [fauxAssistantMessage("again")], { sessionFile: file });
@@ -145,10 +155,11 @@ test("--interface full records full; a resume without the flag keeps it", async 
 
 for (const [mode, name] of [["minimal", "code"], ["full", "codemode"]] as const) {
   test(`${name} reports nested bash lint warnings even when the script returns only stdout`, async (t) => {
-    const command = (file: string) => `printf '%s\\n' 'String::from_utf8_lossy(bytes);' > ${file}; printf raw`;
+    const { flock, lock } = isolateHeavyLock(t);
+    const command = (file: string) => `'${flock}' -n '${lock}' true && exit 99; printf '%s\\n' 'String::from_utf8_lossy(bytes);' > ${file}; printf raw`;
     const script = `const results = await Promise.all([
-      tools.bash({command: ${JSON.stringify(command("first.rs"))}}),
-      tools.bash({command: ${JSON.stringify(command("second.rs"))}})
+      tools.bash({command: ${JSON.stringify(command("first.rs"))}, heavy: true}),
+      tools.bash({command: ${JSON.stringify(command("second.rs"))}, heavy: true})
     ]);
     for (const r of results) {
       if (r.output !== "raw" || r.lintWarnings?.length !== 1) throw new Error("wrong bash result");

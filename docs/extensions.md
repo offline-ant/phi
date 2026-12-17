@@ -40,7 +40,13 @@ before the model-issued call, then come back to the unchanged questions.
 ## safety
 
 - `bash` is Pi's own tool with a 900-second default timeout
-  ([`lib/bash-tool.ts`](../lib/bash-tool.ts)).
+  ([`lib/bash-tool.ts`](../lib/bash-tool.ts)). With `heavy: true`, one
+  foreground command at a time runs on the execution host, including calls
+  from scripts and over SSH. The host needs bash and util-linux `flock`.
+  Calls share `/tmp/phi-heavy.lock`; the file stays, the lock does not.
+  Waiting is cancellable and does not use the command timeout. A script's
+  own deadline still applies. Cancellation, timeout or loss of Pi stops the
+  command's process group. Detached work does not keep the lock.
 - `bash`, `edit` and `write` lint the files they change (`lints.ts`: `ty`,
   `shellcheck`, unjustified `String::from_utf8_lossy`). Bash finds the literal paths
   in its command, including quoted paths, heredoc contents and literal `cd`

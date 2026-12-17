@@ -7,15 +7,11 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { watchedBash, type ExecOptions } from "../../lib/bash-exec.ts";
 
 const CONTROL_PERSIST_SECONDS = 600;
 /** sshd hands the remote command to the login shell as one argument; Linux limits one argument to 128 KiB. */
 const MAX_REMOTE_COMMAND_BYTES = 120_000;
-/** After the remote command reports its status, inherited stdout of background descendants is not awaited. */
-const EXIT_DRAIN_MS = 500;
-/** After asking the remote side to stop a command, wait this long before dropping the local client. */
-const STOP_GRACE_MS = 3000;
-const EXIT_MARKER = /^PI_REMOTE_EXIT (\d+)$/m;
 
 /** The SSH transport failed (OpenSSH exit status 255), as opposed to a remote command failing. */
 export class SshError extends Error {
@@ -129,86 +125,10 @@ export function sshRun(
   });
 }
 
-/**
- * Run a bash tool command remotely, streaming combined output. Without a tty a
- * remote command survives the local ssh client, so it runs in its own process
- * group under a watchdog: closing ssh's stdin (Escape, timeout, or this process
- * dying) makes the watchdog terminate the whole group. The exit status arrives
- * on stderr, which carries nothing else, so a missing status means the
- * connection failed rather than the command.
- */
-export function sshExec(
-  destination: string,
-  command: string,
-  cwd: string,
-  options: { onData: (data: Buffer) => void; signal?: AbortSignal; timeout?: number },
-): Promise<{ exitCode: number | null }> {
-  const script = [
-    "set -m",
-    `cd -- ${shellQuote(cwd)} 2>&1 || { printf 'PI_REMOTE_EXIT 1\\n' >&2; exit 1; }`,
-    `bash -c ${shellQuote(command)} </dev/null 2>&1 &`,
-    "child=$!",
-    `{ cat >/dev/null; kill -TERM -- -"$child" 2>/dev/null; sleep 2; kill -KILL -- -"$child" 2>/dev/null; } &`,
-    "watch=$!",
-    `wait "$child"; status=$?`,
-    `kill -- -"$watch" 2>/dev/null`,
-    `printf 'PI_REMOTE_EXIT %d\\n' "$status" >&2`,
-  ].join("\n");
-  return new Promise((resolve, reject) => {
-    if (options.signal?.aborted) {
-      reject(new Error("aborted"));
-      return;
-    }
-    let child: ReturnType<typeof spawn>;
-    try {
-      child = spawn("ssh", [...sshOptions(), "-T", validateDestination(destination), remoteCommand(script)], { stdio: ["pipe", "pipe", "pipe"] });
-    } catch (error) {
-      reject(error);
-      return;
-    }
-    let stderr = "";
-    let exitCode: number | undefined;
-    let stopReason: "aborted" | "timeout" | undefined;
-    let settled = false;
-    const timers: NodeJS.Timeout[] = [];
-    const finish = (outcome: () => void) => {
-      if (settled) return;
-      settled = true;
-      timers.forEach(clearTimeout);
-      options.signal?.removeEventListener("abort", onAbort);
-      outcome();
-    };
-    const stop = (reason: "aborted" | "timeout") => {
-      if (stopReason || exitCode !== undefined) return;
-      stopReason = reason;
-      child.stdin?.end();
-      timers.push(setTimeout(() => child.kill("SIGKILL"), STOP_GRACE_MS));
-    };
-    const onAbort = () => stop("aborted");
-    options.signal?.addEventListener("abort", onAbort, { once: true });
-    if (options.timeout !== undefined && options.timeout > 0) {
-      timers.push(setTimeout(() => stop("timeout"), options.timeout * 1000));
-    }
-    child.stdin?.on("error", () => {});
-    child.stdout?.on("data", (chunk: Buffer) => { if (!settled) options.onData(chunk); });
-    child.stderr?.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString();
-      const match = EXIT_MARKER.exec(stderr);
-      if (match && exitCode === undefined && !stopReason) {
-        exitCode = Number(match[1]);
-        // Background descendants may keep stdout open; stop waiting for it shortly.
-        timers.push(setTimeout(() => {
-          child.kill();
-          finish(() => resolve({ exitCode: exitCode! }));
-        }, EXIT_DRAIN_MS));
-      }
-    });
-    child.on("error", (error) => finish(() => reject(new SshError(`Could not run ssh for ${destination}: ${error.message}`))));
-    child.on("close", () => finish(() => {
-      if (stopReason === "aborted") reject(new Error("aborted"));
-      else if (stopReason === "timeout") reject(new Error(`timeout:${options.timeout}`));
-      else if (exitCode !== undefined) resolve({ exitCode });
-      else reject(transportError(destination, stderr));
-    }));
-  });
+/** Stream a remote command. Keep the SSH channel open until the command exits or Pi cancels it. */
+export function sshExec(destination: string, command: string, cwd: string, options: ExecOptions) {
+  return watchedBash(`bash -c ${shellQuote(command)}`, options, (script) => {
+    const cd = `cd -- ${shellQuote(cwd)} 2>&1 || { printf 'PHI_EXIT 1\\n' >&2; exit 1; }`;
+    return spawn("ssh", [...sshOptions(), "-T", validateDestination(destination), remoteCommand(`${cd}\n${script}`)]);
+  }, (message) => transportError(destination, message));
 }

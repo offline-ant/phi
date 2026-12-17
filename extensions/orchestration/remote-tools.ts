@@ -204,7 +204,7 @@ export function createRemoteToolDefinitions(remote: RemoteSession, localCwd: str
     remoteTool(remote, createLsToolDefinition(localCwd), (location) => createLsToolDefinition(location.cwd, { operations: remoteLsOperations(location) })),
     remoteTool(remote, createFindToolDefinition(localCwd), (location) => createFindToolDefinition(location.cwd, { operations: remoteFindOperations(location) })),
     remoteTool(remote, bashToolDefinition(localCwd, bashOptions),
-      (location) => bashToolDefinition(location.cwd, { ...bashOptions, operations: remoteBashOperations(location) }),
+      (location) => bashToolDefinition(location.cwd, { ...bashOptions, operations: remoteBashOperations(location) }, location.destination),
       // Truncated output names a full-output file; place it where remote tools can read it.
       async (location, fullOutputPath) => {
         if (!fullOutputPath || !fs.existsSync(fullOutputPath)) return;

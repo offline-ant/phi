@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -7,6 +9,7 @@ import type { TSchemaOptions } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import bashExtension from "../../../extensions/safety/bash.ts";
 import type { bashToolDefinition } from "../../../lib/bash-tool.ts";
+import { isolateHeavyLock } from "../../heavy.ts";
 import lints, { type FileLinter } from "../../../extensions/safety/lints.ts";
 
 type BashTool = ReturnType<typeof bashToolDefinition>;
@@ -50,8 +53,8 @@ test("local registration advertises and applies the optional timeout policy", as
   const fixture = workspace(t);
   const [tool] = extension();
   assert.equal(tool.name, "bash");
-  assert.match(tool.description, /Usually omit `timeout`; it defaults to 900 seconds \(15 minutes\)/);
-  assert.equal((tool.parameters.properties.timeout as unknown as TSchemaOptions).description, "Timeout in seconds. Optional; defaults to 900 (15 minutes).");
+  assert.equal(tool.parameters.properties.heavy.type, "boolean");
+  assert.equal((tool.parameters.properties.timeout as unknown as TSchemaOptions).description, "Seconds. Default: 900 (15 minutes).");
   assert.deepEqual(tool.parameters.required, ["command"]);
   const timer = t.mock.method(globalThis, "setTimeout");
   const result = await tool.execute("default", { command: "printf default" }, undefined, undefined, fixture.context());
@@ -109,6 +112,72 @@ test("local streaming, failure status, native timeout and cancellation stay inta
     if (output.includes("started")) controller.abort();
   }, ctx), /started\n+Command aborted/);
   assert.ok(updates.some((output) => output.includes("started")));
+});
+
+test("heavy calls queue across agents without consuming timeout; a dying agent frees its slot", async (t) => {
+  const fixture = workspace(t);
+  const { flock, lock } = isolateHeavyLock(t);
+  const [tool] = extension();
+  // A different Pi process, killed without giving JS a chance to clean up.
+  const agent = spawn(process.execPath, ["--input-type=module", "-e", `
+    import { bashToolDefinition } from "${import.meta.resolve("../../../lib/bash-tool.ts")}";
+    const tool = bashToolDefinition(process.cwd(), { exposeSessionEnvironment: false });
+    await tool.execute("holder", { command: "echo ready; exec sleep 60", heavy: true },
+      undefined, update => { if (update.content.length) console.log(update.content[0].text); }, {});
+  `], { cwd: fixture.root, stdio: ["ignore", "pipe", "inherit"] });
+  t.after(() => { agent.kill("SIGKILL"); });
+  const [ready] = await once(agent.stdout, "data");
+  assert.match(String(ready), /ready/);
+  assert.equal(spawnSync(flock, ["-n", lock, "true"]).status, 1);
+
+  const status = new Map<string, string | undefined>();
+  const ctx = Object.assign(fixture.context(), {
+    hasUI: true, ui: { setStatus: (key: string, value: string | undefined) => status.set(key, value) },
+  });
+  const timer = t.mock.method(globalThis, "setTimeout");
+  const pending = tool.execute("pending", { command: "printf done", timeout: 42, heavy: true }, AbortSignal.timeout(5000), undefined, ctx);
+  const cancel = new AbortController();
+  const skipped = tool.execute("skipped", { command: "touch unwanted", heavy: true }, cancel.signal, undefined, ctx);
+  const light = await tool.execute("light", { command: "printf light" }, undefined, undefined, ctx);
+  assert.equal(text(light), "light");
+  cancel.abort();
+  await assert.rejects(skipped, /Command aborted/);
+  assert.deepEqual([...status.values()].filter(Boolean), ["Waiting for heavy lock"]);
+  assert.ok(!timer.mock.calls.some((call) => call.arguments[1] === 42_000));
+  agent.kill("SIGKILL");
+  assert.equal(text(await pending), "done");
+  assert.ok(timer.mock.calls.some((call) => call.arguments[1] === 42_000));
+  assert.deepEqual([...status.values()].filter(Boolean), []);
+  assert.equal(spawnSync(flock, ["-n", lock, "true"]).status, 0);
+  assert.ok(!existsSync(join(fixture.root, "unwanted")));
+});
+
+test("heavy bash respects the configured shell, exit status, timeout and running cancellation", async (t) => {
+  const fixture = workspace(t);
+  const { flock, lock } = isolateHeavyLock(t);
+  const [tool] = extension();
+  const ctx = fixture.context();
+  writeFileSync(join(fixture.agent, "settings.json"), JSON.stringify({ shellCommandPrefix: "export PREFIX=ok" }));
+  const failed = await tool.execute("failure", { command: 'printf "%s" "$PREFIX $PI_SESSION_ID" >&2; exit 7', heavy: true }, undefined, undefined, ctx);
+  assert.equal(failed.isError, true);
+  assert.match(text(failed), /ok bash-fixture\n+Command exited with code 7/);
+  const command = "echo started; exec sleep 15";
+  await assert.rejects(tool.execute("timeout", { command, heavy: true, timeout: 0.1 }, undefined, undefined, ctx), /Command timed out after 0.1 seconds/);
+  const controller = new AbortController();
+  await assert.rejects(tool.execute("abort", { command, heavy: true }, controller.signal, (update) => {
+    if (text(update).includes("started")) controller.abort();
+  }, ctx), /started\n+Command aborted/);
+  assert.equal(spawnSync(flock, ["-n", lock, "true"]).status, 0);
+});
+
+test("a broken lock fails instead of running unlocked", async (t) => {
+  const fixture = workspace(t);
+  const { wrapper } = isolateHeavyLock(t);
+  writeFileSync(wrapper, "#!/bin/sh\necho 'lock unavailable' >&2; exit 1\n");
+  const [tool] = extension();
+  await assert.rejects(tool.execute("locked", { command: "touch unwanted", heavy: true }, undefined, undefined, fixture.context()),
+    /Cannot acquire heavy lock: lock unavailable/);
+  assert.ok(!existsSync(join(fixture.root, "unwanted")));
 });
 
 test("bash lints changed literal files, preserves stdout and the command's exit status", async (t) => {
