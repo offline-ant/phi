@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -168,6 +168,17 @@ test("heavy bash respects the configured shell, exit status, timeout and running
     if (text(update).includes("started")) controller.abort();
   }, ctx), /started\n+Command aborted/);
   assert.equal(spawnSync(flock, ["-n", lock, "true"]).status, 0);
+});
+
+test("heavy bash notes background processes that outlive the call without the lock", async (t) => {
+  const fixture = workspace(t);
+  isolateHeavyLock(t);
+  const [tool] = extension();
+  const left = await tool.execute("bg", { command: "sleep 2 >/dev/null 2>&1 & echo $! > pid; echo started", heavy: true }, undefined, undefined, fixture.context());
+  assert.match(text(left), /started\n+phi: background processes run on without the heavy lock/);
+  process.kill(Number(readFileSync(join(fixture.root, "pid"), "utf8")));
+  const clean = await tool.execute("fg", { command: "echo done", heavy: true }, undefined, undefined, fixture.context());
+  assert.equal(text(clean), "done\n");
 });
 
 test("a broken lock fails instead of running unlocked", async (t) => {

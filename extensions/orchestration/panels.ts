@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { DEFAULT_MAX_LINES, truncateTail, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { hcKill, hcRemove, hcTerminal, hcTerminals, isHcError, type Hc, type HcTerminal } from "../../lib/hc.ts";
+import { commandSummary, HEAVY_LABEL, HEAVY_LOCK, hostOf } from "../../lib/heavy-status.ts";
 import { localMachine, machineFor, remoteMachine, type Machine } from "./machine.ts";
 import { capturedArgv, commandOutput, logSize, outputSince, PROMPT_INTEGRATION, PROMPT_INTEGRATION_HINT, promptReporting, promptWarning, scanOutput, type Log } from "./panel-output.ts";
 import { requireHc } from "./place.ts";
@@ -21,6 +22,36 @@ const POLL_MS = 150;
 /** Typing waits out a person's draft (hc's draft_wait, 60 s by default) before it answers. */
 const TYPE_TIMEOUT_MS = 90_000;
 const NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+/** Printed once a heavy panel's command holds the lock; the panel's Pi watches its log for it. */
+const HEAVY_RUNNING = "phi-heavy: running";
+const HEAVY_POLL_MS = 1000;
+
+/**
+ * The command under the execution host's heavy lock. The lock lives exactly as long as the command's
+ * process (its exit, panel_close, or Pi quitting end it), so no prompt detection is involved.
+ */
+export function heavyCommand(command: string): string {
+  return `printf '%s\\n' 'phi-heavy: waiting for the heavy lock'; exec flock --close ${HEAVY_LOCK} bash -c `
+    + `'printf "%s\\n" "${HEAVY_RUNNING}"; eval "$1"' bash ${shellQuote(command)}`;
+}
+
+/** Mark the panel running once its log shows the lock taken; stop when the panel ends. Display only. */
+async function followHeavyPanel(hc: Hc, address: string, log: Log, label: { host: string; jobs: Array<{ command: string; running: boolean; since: number }> }): Promise<void> {
+  try {
+    for (let offset = 0; ; await delay(HEAVY_POLL_MS, undefined, { ref: false })) {
+      const size = await logSize(log);
+      const text = (await log.machine.readRange(log.file, offset, size)).toString("latin1");
+      if (text.includes(HEAVY_RUNNING)) {
+        const jobs = label.jobs.map((job) => ({ ...job, running: true, since: Date.now() }));
+        await hc.call("terminal.label", { terminal: address, labels: { [HEAVY_LABEL]: JSON.stringify({ ...label, jobs }) } });
+        return;
+      }
+      offset = Math.max(offset, size - HEAVY_RUNNING.length);
+      // A finished panel's label is ignored by viewers; nothing to clear.
+      if ((await hcTerminal(hc, address))?.state !== "live") return;
+    }
+  } catch { /* hc or the log went away: the panel ended with it. */ }
+}
 
 export interface Panel {
   name: string;
@@ -145,12 +176,14 @@ export default function panelTools(pi: ExtensionAPI, commandGraceMs = COMMAND_GR
     description: "Start a long-running command in a named hc terminal panel: a server, watcher, or interactive program. The command runs in a bash login shell (sh without bash). "
       + "The panel ends when this Pi quits. After its command exits, its output stays readable and its name reserved until panel_close, but it accepts no more input. "
       + `To run several commands in sequence, start an interactive shell or gdb that reports its prompt with OSC 133 marks (\`fish\` 4+, or \`bash --rcfile ${PROMPT_INTEGRATION.bash} -i\`); panel_send then returns each command's output and exit status, and wait sees it finish. ${PROMPT_INTEGRATION_HINT} `
+      + "With heavy, the command waits for the execution host's heavy lock and holds it until it exits (see bash's heavy): use it for long builds and test batches you follow with wait, never for servers, watchers or interactive programs. "
       + "Use built-in bash for ordinary foreground commands. Use wait, never sleep, to react when its output, shell prompt, or exit is ready. With `on`, it runs on that hc machine and `folder` is a path there. Without `on`, when this session's tools run on an SSH host, the command runs there through `ssh -t` and `folder` is a path there. Returns the panel name.",
     parameters: Type.Object({
       name: nameSchema,
       command: Type.String({ minLength: 1 }),
       folder: Type.Optional(Type.String({ description: "Working directory (default: the current one; with on, that path there if it exists, else home)." })),
       on: Type.Optional(Type.String({ minLength: 1, description: "hc machine to run it on (hc machine ls). Default: this machine." })),
+      heavy: Type.Optional(Type.Boolean({ description: "Hold the execution host's heavy lock from start to exit; queued until it is free." })),
     }),
     outputSchema: Type.Object({ ...panelFields, cwd: Type.String(), on: Type.Optional(Type.String()), remote: Type.Optional(Type.String({ description: "SSH target the command runs on." })) }),
     renderCall: (args) => renderCall("panel_start", args as Record<string, unknown>),
@@ -163,21 +196,25 @@ export default function panelTools(pi: ExtensionAPI, commandGraceMs = COMMAND_GR
         // A panel here follows this session's SSH target: the capture stays local, the command runs there.
         const remote = machine.on === undefined ? await childRemoteLocation(params.folder, signal) : undefined;
         const localCwd = remote ? ctx.cwd : await machine.directory(params.folder, ctx.cwd, signal);
-        const command = remote ? `exec ${remoteTerminalArgv(remote.destination, remote.cwd, params.command).map(shellQuote).join(" ")}` : params.command;
+        // Locked inside the remote script, so the lock is the execution host's.
+        const shown = params.heavy ? heavyCommand(params.command) : params.command;
+        const command = remote ? `exec ${remoteTerminalArgv(remote.destination, remote.cwd, shown).map(shellQuote).join(" ")}` : shown;
         const cwd = remote?.cwd ?? localCwd;
         const dir = await machine.tempDir("phi-panel-", signal);
         const log = `${dir}/output.log`;
+        const heavy = params.heavy ? { host: hostOf(remote?.destination ?? machine.on), jobs: [{ command: commandSummary(params.command), running: false, since: Date.now() }] } : undefined;
         let address: string;
         try {
           address = await startTerminal({
             hc, parent: terminal, machine, kind: "panel", name, cwd: localCwd, outlive: false, rm: false,
-            argv: capturedArgv(log, command), extraLabels: { "phi.log": log, "phi.cursor": "0", "phi.input": "" },
+            argv: capturedArgv(log, command), extraLabels: { "phi.log": log, "phi.cursor": "0", "phi.input": "", ...heavy && { [HEAVY_LABEL]: JSON.stringify(heavy) } },
           });
         } catch (error) {
           await machine.remove(dir).catch(() => undefined);
           throw error;
         }
         ownTerminal(hc, address);
+        if (heavy) void followHeavyPanel(hc, address, { machine, file: log }, heavy);
         return {
           content: [{ type: "text", text: name }],
           details: { name, terminal: address, cwd, on: machine.on, remote: remote && formatRemoteLocation(remote), command: params.command },

@@ -2,6 +2,7 @@
 // closing it (also on agent death) kills the group, even during lock acquisition.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { getShellConfig, type BashOperations, type BashToolOptions } from "@earendil-works/pi-coding-agent";
+import { HEAVY_LOCK } from "./heavy-status.ts";
 
 export type ExecOptions = Parameters<BashOperations["exec"]>[2] & { onLocked?: () => void };
 
@@ -20,6 +21,7 @@ export function heavyOperations(options: BashToolOptions, onLocked: () => void):
 }
 
 const EXIT_DRAIN_MS = 500;
+export const ORPHANS = "phi: background processes run on without the heavy lock; run long jobs with panel_start({heavy: true}).";
 const STOP_GRACE_MS = 3000;
 const EXIT_MARKER = /^PHI_EXIT (\d+)$/m;
 
@@ -33,7 +35,7 @@ export function watchedBash(
 ): Promise<{ exitCode: number | null }> {
   const heavy = options.onLocked !== undefined;
   const run = heavy
-    ? `flock --close /tmp/phi-heavy.lock sh -c 'echo PHI_LOCKED >&2; exec "$@" 2>&1' sh ${argv}`
+    ? `flock --close ${HEAVY_LOCK} sh -c 'echo PHI_LOCKED >&2; exec "$@" 2>&1' sh ${argv}`
     : `${argv} 2>&1`;
   const stopGroup = heavy
     ? `kill -KILL -- -"$child" 2>/dev/null`
@@ -45,6 +47,8 @@ export function watchedBash(
     `{ cat >/dev/null; ${stopGroup}; } &`,
     "watch=$!",
     `wait "$child"; status=$?`,
+    // Best effort: a job left in the command's process group runs on without the lock; setsid escapes this check.
+    ...heavy ? [`kill -0 -- -"$child" 2>/dev/null && printf '\\n%s\\n' '${ORPHANS}'`] : [],
     `kill -- -"$watch" 2>/dev/null`,
     `printf 'PHI_EXIT %d\\n' "$status" >&2`,
   ].join("\n");

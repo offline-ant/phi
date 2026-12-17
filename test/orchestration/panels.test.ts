@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 import * as fs from "node:fs";
 import { test } from "node:test";
 import panelTools from "../../extensions/orchestration/panels.ts";
@@ -7,6 +8,7 @@ import waitTool from "../../extensions/orchestration/wait.ts";
 import { PROMPT_INTEGRATION } from "../../extensions/orchestration/panel-output.ts";
 import { fakeContext, fakeHc, fakePi, FakeHcError, tempDir, terminalRecord, withEnv, shared } from "./fakes.ts";
 import { installSshStub, setSessionRemote } from "./ssh-stub.ts";
+import { isolateHeavyLock } from "../heavy.ts";
 
 /** hc fakes that run each terminal's argv as a local process, typing into its stdin. */
 function processHc() {
@@ -152,6 +154,49 @@ test("a remote session's panel runs its command on the SSH host, in a remote fol
     assert.match(read.structuredContent.output, new RegExp(`${project}/sub`));
     assert.ok(stub.scripts().some(({ destination, script }) => destination === "box" && script.includes("exec bash -l -c 'pwd'")));
     await tool("panel_close", { name: "rem" });
+
+    isolateHeavyLock(t);
+    await tool("panel_start", { name: "remheavy", command: "echo built", heavy: true });
+    assert.equal((await tool("wait", { panel: "remheavy", timeout: 10 })).structuredContent.state, "exited");
+    assert.match((await tool("panel_read", { name: "remheavy" })).structuredContent.output, /phi-heavy: running\s+built/);
+    assert.ok(stub.scripts().some(({ script }) => script.includes("flock --close /tmp/phi-heavy.lock")), "the lock is taken on the SSH host");
+    assert.equal(JSON.parse(hc.calls.findLast((call) => call.method === "terminal.run")!.params.labels["phi.heavy"]).host, "box");
+    await tool("panel_close", { name: "remheavy" });
+  });
+});
+
+test("a heavy panel queues for the host's lock, holds it for its command's lifetime and reports both phases", { timeout: 20_000 }, async (t) => {
+  const { flock, lock } = isolateHeavyLock(t);
+  const fake = processHc();
+  const hc = await fakeHc(fake.handlers);
+  const holder = spawn(flock, ["--close", lock, "sleep", "15"], { stdio: "ignore", detached: true });
+  const release = () => { try { process.kill(-holder.pid!, "SIGKILL"); } catch { /* gone */ } };
+  t.after(async () => {
+    release();
+    for (const { child } of fake.terminals.values()) child.kill("SIGKILL");
+    await hc.close();
+  });
+  const pi = fakePi();
+  panelTools(pi.api);
+  waitTool(pi.api, ...shared(pi.api));
+  const ctx = fakeContext({ cwd: tempDir() });
+  const tool = (name: string, params: unknown) => pi.state.tools.get(name).execute("id", params, undefined, undefined, ctx);
+  const free = () => spawnSync(flock, ["-n", lock, "true"]).status === 0;
+  for (let i = 0; i < 100 && free(); i++) await delay(20);
+  await withEnv({ HC_TERMINAL_ID: "t1", HC_TERMINAL_SOCKET: hc.socket }, async () => {
+    await tool("panel_start", { name: "build", command: "echo compiling; exec sleep 15", heavy: true });
+    const record = fake.terminals.get("t2")!.record;
+    const queued = JSON.parse(record.labels["phi.heavy"]);
+    assert.deepEqual([queued.jobs[0].command, queued.jobs[0].running, queued.pid], ["echo", false, undefined]);
+    assert.equal((await tool("wait", { panel: "build", match: "waiting for the heavy lock", timeout: 10 })).structuredContent.state, "matched");
+    release();
+    assert.equal((await tool("wait", { panel: "build", match: "^compiling", timeout: 10 })).structuredContent.state, "matched");
+    for (let i = 0; i < 50 && !JSON.parse(record.labels["phi.heavy"]).jobs[0].running; i++) await delay(100);
+    assert.equal(JSON.parse(record.labels["phi.heavy"]).jobs[0].running, true, "the panel's Pi saw the lock taken");
+    assert.equal(free(), false, "the panel's command holds the lock");
+    await tool("panel_close", { name: "build" });
+    for (let i = 0; i < 50 && !free(); i++) await delay(100);
+    assert.equal(free(), true, "closing the panel releases the lock");
   });
 });
 

@@ -13,9 +13,9 @@ import { fakeHc, fakeContext, withEnv } from "./fakes.ts";
 import { installSshStub } from "./ssh-stub.ts";
 
 // Exercise the mod's render paths. Record children and tooltips, not GPUI layout.
-function sidebar(label: string, now: number, rail = false) {
+function sidebar(label: string, now: number, rail = false, override: Record<string, unknown> = {}) {
   const agent = { address: "t1", state: "live", status: "working", pid: process.pid, title: "build" };
-  const worker = { ...agent, address: "t2", parent: "t1", labels: { "phi.heavy": label } };
+  const worker = { ...agent, address: "t2", parent: "t1", labels: { "phi.heavy": label }, ...override };
   const all = [agent, worker, { ...worker, address: "t3", state: "finished" },
     { ...worker, address: "t4", foreground: { pid: process.pid + 1 } },
     { ...worker, address: "t5", labels: { "phi.heavy": "{" } }];
@@ -80,6 +80,11 @@ test("heavy calls from one agent share a badge and clear independently; light ca
       assert.match(queued, /workspace-chrome\/clock\.svg/);
       assert.match(queued, /Queued \d+m \d+s · sleep/);
       assert.match(sidebar(label, now, true), /phi-agents\/play.svg/);
+      // A panel's label has no pid and its terminal reports no agent status.
+      const panelLabel = JSON.stringify({ host: "box", jobs: [{ command: "cargo build", running: false, since: now - 5000 }] });
+      const panelView = sidebar(panelLabel, now, false, { status: null, labels: { phi: "panel", "phi.heavy": panelLabel } });
+      assert.match(panelView, /Queued 0m 5s · cargo build · box/);
+      assert.match(panelView, /0 heavy · \d queued/);
       const clear = once(events, "clear");
       stop.abort();
       await aborted;

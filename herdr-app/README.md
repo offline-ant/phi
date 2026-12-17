@@ -32,14 +32,16 @@ Rename and Close (its pane); a sub-agent without a pane has no menu.
 
 ## Heavy commands
 
-For [`bash({heavy: true})`](../docs/extensions.md#safety), a green play icon
+For [`bash({heavy: true})`](../docs/extensions.md#safety) and heavy
+[panels](../docs/orchestration.md#panels-and-wait), a green play icon
 replaces the spinner while running and an amber clock while queued. The time
 is for the current phase. Hover for the command summary, execution host and
 elapsed time to the second. The header counts commands across connected
 machines, including folded workers. A script can have several calls at once:
 the row shows the running one first, and the tooltip lists them all.
 
-Pi publishes changes in the hc terminal label `phi.heavy`. Since hc stores
+Pi publishes changes in the hc terminal label `phi.heavy`: an agent's own, or a heavy
+panel's, shown on the panel's row until its command exits. Since hc stores
 labels, Pi sends a short command name, not the command line. The sidebar
 does not inspect shell output or track external lock wrappers.
 

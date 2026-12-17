@@ -46,7 +46,10 @@ before the model-issued call, then come back to the unchanged questions.
   Calls share `/tmp/phi-heavy.lock`; the file stays, the lock does not.
   Waiting is cancellable and does not use the command timeout. A script's
   own deadline still applies. Cancellation, timeout or loss of Pi stops the
-  command's process group. Detached work does not keep the lock.
+  command's process group. Detached work does not keep the lock; when a job
+  started with `&` outlives the call, the result says so (best effort: `setsid`
+  escapes the check). Long jobs take the same lock as a heavy
+  [panel](orchestration.md#panels-and-wait).
 - `bash`, `edit` and `write` lint the files they change (`lints.ts`: `ty`,
   `shellcheck`, unjustified `String::from_utf8_lossy`). Bash finds the literal paths
   in its command, including quoted paths, heredoc contents and literal `cd`

@@ -91,11 +91,13 @@ function heavyActivity(all, now) {
   let running = 0, queued = 0;
   for (const t of all) {
     const label = t.labels?.["phi.heavy"];
-    if (!label || t.state !== "live" || t.status !== "working") continue;
+    if (!label || t.state !== "live") continue;
     let data;
     try { data = JSON.parse(label); } catch { continue; }
-    // A terminal can outlive Pi. Ignore a previous process's label on restart.
-    if (!data || data.pid !== (t.foreground?.pid ?? t.pid) || typeof data.host !== "string"
+    // A panel's lock lives as long as its command, which is the terminal. An agent's terminal
+    // can outlive its Pi: ignore a previous process's label after a restart.
+    const panel = t.labels.phi === "panel";
+    if (!data || (!panel && (t.status !== "working" || data.pid !== (t.foreground?.pid ?? t.pid))) || typeof data.host !== "string"
       || !Array.isArray(data.jobs) || !data.jobs.length
       || !data.jobs.every(j => typeof j?.command === "string" && typeof j.running === "boolean" && Number.isFinite(j.since))) continue;
     const jobs = data.jobs;
@@ -248,7 +250,7 @@ export default class Agents extends View {
   // compact: a ! for blocked where a header already says "Needs you".
   status(t, a, compact = false, rail = false) {
     const job = this.heavy.rows.get(a.address);
-    if (job && a.status === "working") {
+    if (job) {
       const color = job.running ? t.ansi2 : t.ansi3;
       return h_flex().id(`heavy-${a.address}`).flex_none().items_center().gap(4)
         .tooltip(job.tooltip).accessibility_label(job.tooltip)
