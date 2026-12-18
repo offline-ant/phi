@@ -121,7 +121,7 @@ test("a new session is minimal: bash and code, the short preamble, and descripti
   assert.doesNotMatch(result, /DO-GUIDELINE/);
 });
 
-test("a session without bash gets no heavy lock instructions", async (t) => {
+test("a session without bash gets no heavy instructions", async (t) => {
   const { session, requests } = await fixture(t, [fauxAssistantMessage("hi")], { flag: "full", selection: ["read", "codemode"] });
   await session.prompt("hi");
   assert.ok(!declared(requests[0]!).has("bash"));
@@ -155,8 +155,8 @@ test("--interface full records full; a resume without the flag keeps it", async 
 
 for (const [mode, name] of [["minimal", "code"], ["full", "codemode"]] as const) {
   test(`${name} reports nested bash lint warnings even when the script returns only stdout`, async (t) => {
-    const { flock, lock } = isolateHeavyLock(t);
-    const command = (file: string) => `'${flock}' -n '${lock}' true && exit 99; printf '%s\\n' 'String::from_utf8_lossy(bytes);' > ${file}; printf raw`;
+    isolateHeavyLock(t);
+    const command = (file: string) => `[ "$PHI_HEAVY" = 1 ] || exit 99; printf '%s\\n' 'String::from_utf8_lossy(bytes);' > ${file}; printf raw`;
     const script = `const results = await Promise.all([
       tools.bash({command: ${JSON.stringify(command("first.rs"))}, heavy: true}),
       tools.bash({command: ${JSON.stringify(command("second.rs"))}, heavy: true})

@@ -2,7 +2,7 @@
 // closing it (also on agent death) kills the group, even during lock acquisition.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { getShellConfig, type BashOperations, type BashToolOptions } from "@earendil-works/pi-coding-agent";
-import { HEAVY_LOCK } from "./heavy-status.ts";
+import { heavyRunFunction } from "./heavy-status.ts";
 
 export type ExecOptions = Parameters<BashOperations["exec"]>[2] & { onLocked?: () => void };
 
@@ -21,12 +21,12 @@ export function heavyOperations(options: BashToolOptions, onLocked: () => void):
 }
 
 const EXIT_DRAIN_MS = 500;
-export const ORPHANS = "phi: background processes run on without the heavy lock; run long jobs with panel_start({heavy: true}).";
+export const ORPHANS = "phi: background processes run on without a heavy slot; run long jobs with panel_start({heavy: true}).";
 const STOP_GRACE_MS = 3000;
 const EXIT_MARKER = /^PHI_EXIT (\d+)$/m;
 
 // The command gets /dev/null and combined output. Only the wrapper writes status
-// to stderr. flock --close keeps the descriptor out of the entire command tree.
+// to stderr. heavy_run keeps the slot's descriptor out of the entire command tree.
 export function watchedBash(
   argv: string,
   options: ExecOptions,
@@ -35,12 +35,13 @@ export function watchedBash(
 ): Promise<{ exitCode: number | null }> {
   const heavy = options.onLocked !== undefined;
   const run = heavy
-    ? `flock --close ${HEAVY_LOCK} sh -c 'echo PHI_LOCKED >&2; exec "$@" 2>&1' sh ${argv}`
+    ? `heavy_run sh -c 'echo PHI_LOCKED >&2; exec "$@" 2>&1' sh ${argv}`
     : `${argv} 2>&1`;
   const stopGroup = heavy
     ? `kill -KILL -- -"$child" 2>/dev/null`
     : `kill -TERM -- -"$child" 2>/dev/null; sleep 2; kill -KILL -- -"$child" 2>/dev/null`;
   const script = [
+    ...heavy ? [heavyRunFunction()] : [],
     "set -m",
     `${run} </dev/null &`,
     "child=$!",
@@ -102,7 +103,7 @@ export function watchedBash(
       }
       const match = EXIT_MARKER.exec(stderr);
       if (match && waiting) {
-        finish(() => reject(new Error(`Cannot acquire heavy lock: ${stderr.slice(0, match.index).trim() || match[0]}`)));
+        finish(() => reject(new Error(`Cannot take a heavy slot: ${stderr.slice(0, match.index).trim() || match[0]}`)));
       } else if (match && exitCode === undefined) {
         exitCode = Number(match[1]);
         // Background descendants may keep stdout open; stop waiting for it shortly.

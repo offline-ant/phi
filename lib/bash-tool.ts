@@ -1,4 +1,4 @@
-// Pi's bash with a default timeout and optional host-wide serialization, local or over SSH.
+// Pi's bash with a default timeout and optional host-wide heavy slots, local or over SSH.
 import { createBashToolDefinition, type BashToolDetails, type BashToolOptions, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { heavyOperations } from "./bash-exec.ts";
@@ -11,7 +11,7 @@ export function bashToolDefinition(cwd: string, options: BashToolOptions = {}, d
   const parameters = Type.Object({
     ...base.parameters.properties,
     timeout: Type.Optional(Type.Number({ description: `Seconds. Default: ${DEFAULT_TIMEOUT_SECONDS} (15 minutes).` })),
-    heavy: Type.Optional(Type.Boolean({ description: "One heavy command at a time per execution host. Queue time does not count toward the timeout. Run only the expensive command, in the foreground; for a job you follow with wait, use panel_start({heavy: true})." })),
+    heavy: Type.Optional(Type.Boolean({ description: "Wait for one of the execution host's heavy slots (one per 16 cores). Queue time does not count toward the timeout. Run only the expensive command, in the foreground; for a job you follow with wait, use panel_start({heavy: true})." })),
   });
   const tool: ToolDefinition<typeof parameters, BashToolDetails | undefined> = {
     ...base,
@@ -30,7 +30,7 @@ export function bashToolDefinition(cwd: string, options: BashToolOptions = {}, d
           status?.acquired();
         });
         const locked = createBashToolDefinition(cwd, { ...options, operations });
-        if (ctx.hasUI) ctx.ui.setStatus(key, "Waiting for heavy lock");
+        if (ctx.hasUI) ctx.ui.setStatus(key, "Waiting for a heavy slot");
         return await locked.execute(toolCallId, args, signal, onUpdate, ctx);
       } finally {
         status?.finish();

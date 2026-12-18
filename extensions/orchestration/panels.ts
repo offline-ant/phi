@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { DEFAULT_MAX_LINES, truncateTail, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { hcKill, hcRemove, hcTerminal, hcTerminals, isHcError, type Hc, type HcTerminal } from "../../lib/hc.ts";
-import { commandSummary, HEAVY_LABEL, HEAVY_LOCK, hostOf } from "../../lib/heavy-status.ts";
+import { commandSummary, HEAVY_LABEL, heavyRunFunction, hostOf } from "../../lib/heavy-status.ts";
 import { localMachine, machineFor, remoteMachine, type Machine } from "./machine.ts";
 import { capturedArgv, commandOutput, logSize, outputSince, PROMPT_INTEGRATION, PROMPT_INTEGRATION_HINT, promptReporting, promptWarning, scanOutput, type Log } from "./panel-output.ts";
 import { requireHc } from "./place.ts";
@@ -27,12 +27,12 @@ const HEAVY_RUNNING = "phi-heavy: running";
 const HEAVY_POLL_MS = 1000;
 
 /**
- * The command under the execution host's heavy lock. The lock lives exactly as long as the command's
- * process (its exit, panel_close, or Pi quitting end it), so no prompt detection is involved.
+ * The command in one of the execution host's heavy slots. The slot lives exactly as long as the panel's
+ * shell (its command's exit, panel_close, or Pi quitting end it), so no prompt detection is involved.
  */
 export function heavyCommand(command: string): string {
-  return `printf '%s\\n' 'phi-heavy: waiting for the heavy lock'; exec flock --close ${HEAVY_LOCK} bash -c `
-    + `'printf "%s\\n" "${HEAVY_RUNNING}"; eval "$1"' bash ${shellQuote(command)}`;
+  return `${heavyRunFunction()}\nprintf '%s\\n' 'phi-heavy: waiting for a heavy slot'\n`
+    + `heavy_run bash -c 'printf "%s\\n" "${HEAVY_RUNNING}"; eval "$1"' bash ${shellQuote(command)}`;
 }
 
 /** Mark the panel running once its log shows the lock taken; stop when the panel ends. Display only. */
@@ -176,14 +176,14 @@ export default function panelTools(pi: ExtensionAPI, commandGraceMs = COMMAND_GR
     description: "Start a long-running command in a named hc terminal panel: a server, watcher, or interactive program. The command runs in a bash login shell (sh without bash). "
       + "The panel ends when this Pi quits. After its command exits, its output stays readable and its name reserved until panel_close, but it accepts no more input. "
       + `To run several commands in sequence, start an interactive shell or gdb that reports its prompt with OSC 133 marks (\`fish\` 4+, or \`bash --rcfile ${PROMPT_INTEGRATION.bash} -i\`); panel_send then returns each command's output and exit status, and wait sees it finish. ${PROMPT_INTEGRATION_HINT} `
-      + "With heavy, the command waits for the execution host's heavy lock and holds it until it exits (see bash's heavy): use it for long builds and test batches you follow with wait, never for servers, watchers or interactive programs. "
+      + "With heavy, the command waits for one of the execution host's heavy slots and holds it until it exits (see bash's heavy): use it for long builds and test batches you follow with wait, never for servers, watchers or interactive programs. "
       + "Use built-in bash for ordinary foreground commands. Use wait, never sleep, to react when its output, shell prompt, or exit is ready. With `on`, it runs on that hc machine and `folder` is a path there. Without `on`, when this session's tools run on an SSH host, the command runs there through `ssh -t` and `folder` is a path there. Returns the panel name.",
     parameters: Type.Object({
       name: nameSchema,
       command: Type.String({ minLength: 1 }),
       folder: Type.Optional(Type.String({ description: "Working directory (default: the current one; with on, that path there if it exists, else home)." })),
       on: Type.Optional(Type.String({ minLength: 1, description: "hc machine to run it on (hc machine ls). Default: this machine." })),
-      heavy: Type.Optional(Type.Boolean({ description: "Hold the execution host's heavy lock from start to exit; queued until it is free." })),
+      heavy: Type.Optional(Type.Boolean({ description: "Hold one of the execution host's heavy slots from start to exit; queued until one is free." })),
     }),
     outputSchema: Type.Object({ ...panelFields, cwd: Type.String(), on: Type.Optional(Type.String()), remote: Type.Optional(Type.String({ description: "SSH target the command runs on." })) }),
     renderCall: (args) => renderCall("panel_start", args as Record<string, unknown>),

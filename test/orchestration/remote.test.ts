@@ -156,14 +156,14 @@ test("bash streams remotely, reports status, and stops the remote process group"
 
 test("remote heavy bash holds the execution host's lock and keeps command output separate", async (t) => {
   const stub = installSshStub(t);
-  const { flock, lock } = isolateHeavyLock(t);
+  const heavy = isolateHeavyLock(t);
   const run = tools(new RemoteSession("box"), stub.root);
-  const command = `'${flock}' -n '${lock}' true && exit 99; pwd; printf 'PHI_EXIT 8\\n' >&2`;
+  const command = `[ "$PHI_HEAVY" = 1 ] || exit 99; pwd; printf 'PHI_EXIT 8\\n' >&2`;
   const result = await run("bash", { command, heavy: true });
   assert.equal(text(result), `${stub.home}\nPHI_EXIT 8\n`);
-  assert.ok(stub.scripts().some(({ script }) => script.includes("flock --close")));
+  assert.ok(stub.scripts().some(({ script }) => script.includes("heavy_run() {")));
   await assert.rejects(run("bash", { command: "exec sleep 30", heavy: true, timeout: 0.1 }), /Command timed out after 0.1 seconds/);
-  assert.equal(text(await run("bash", { command: `'${flock}' -n '${lock}' echo free` })), "free\n");
+  assert.equal(heavy.free(), heavy.slots.length);
 });
 
 test("remote bash applies the shared default timeout without changing human ! commands", async (t) => {

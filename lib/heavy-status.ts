@@ -2,8 +2,36 @@
 import { hostname } from "node:os";
 import { hcPlace } from "./hc.ts";
 
-/** The execution host's lock file: one heavy command at a time, from bash or a panel. */
-export const HEAVY_LOCK = "/tmp/phi-heavy.lock";
+/** Prefix of the execution host's heavy slot files, `<prefix>.<n>.lock`; tests point it elsewhere. */
+const lockPrefix = (): string => process.env.PHI_HEAVY_LOCK || "/tmp/phi-heavy";
+
+const quote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
+
+/**
+ * Shell function `heavy_run CMD...`: runs CMD in one of the execution host's heavy slots, one per
+ * 16 cores (at least one), with PHI_HEAVY=1. The slot is this shell's open descriptor, so it ends
+ * with this shell; CMD and its descendants never inherit it. A host without flock fails.
+ */
+export function heavyRunFunction(): string {
+  return [
+    "heavy_run() {",
+    "  command -v flock >/dev/null || { echo 'heavy: flock (util-linux) is missing' >&2; return 1; }",
+    '  n=$(( $(nproc 2>/dev/null || echo 16) / 16 )); [ "$n" -ge 1 ] || n=1',
+    "  while :; do",
+    "    i=0",
+    '    while [ "$i" -lt "$n" ]; do',
+    `      f=${quote(lockPrefix())}.$i.lock`,
+    // Created world-writable and opened read-only, so agents of other accounts share the slots.
+    '      (umask 0; : >>"$f") 2>/dev/null',
+    '      exec 9<"$f" || return 1',
+    '      if flock -n 9; then PHI_HEAVY=1 "$@" 9<&-; s=$?; exec 9<&-; return "$s"; fi',
+    "      i=$((i + 1))",
+    "    done",
+    "    sleep 1",
+    "  done",
+    "}",
+  ].join("\n");
+}
 /** hc label with {host, pid?, jobs: [{command, running, since}]}; panels carry no pid. */
 export const HEAVY_LABEL = "phi.heavy";
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { existsSync, readFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -116,7 +117,7 @@ test("local streaming, failure status, native timeout and cancellation stay inta
 
 test("heavy calls queue across agents without consuming timeout; a dying agent frees its slot", async (t) => {
   const fixture = workspace(t);
-  const { flock, lock } = isolateHeavyLock(t);
+  const heavy = isolateHeavyLock(t);
   const [tool] = extension();
   // A different Pi process, killed without giving JS a chance to clean up.
   const agent = spawn(process.execPath, ["--input-type=module", "-e", `
@@ -128,7 +129,9 @@ test("heavy calls queue across agents without consuming timeout; a dying agent f
   t.after(() => { agent.kill("SIGKILL"); });
   const [ready] = await once(agent.stdout, "data");
   assert.match(String(ready), /ready/);
-  assert.equal(spawnSync(flock, ["-n", lock, "true"]).status, 1);
+  // The agent took the first slot; another process holds the rest.
+  const release = await heavy.hold(heavy.slots.slice(1));
+  assert.equal(heavy.free(), 0);
 
   const status = new Map<string, string | undefined>();
   const ctx = Object.assign(fixture.context(), {
@@ -142,19 +145,21 @@ test("heavy calls queue across agents without consuming timeout; a dying agent f
   assert.equal(text(light), "light");
   cancel.abort();
   await assert.rejects(skipped, /Command aborted/);
-  assert.deepEqual([...status.values()].filter(Boolean), ["Waiting for heavy lock"]);
+  assert.deepEqual([...status.values()].filter(Boolean), ["Waiting for a heavy slot"]);
   assert.ok(!timer.mock.calls.some((call) => call.arguments[1] === 42_000));
   agent.kill("SIGKILL");
   assert.equal(text(await pending), "done");
   assert.ok(timer.mock.calls.some((call) => call.arguments[1] === 42_000));
   assert.deepEqual([...status.values()].filter(Boolean), []);
-  assert.equal(spawnSync(flock, ["-n", lock, "true"]).status, 0);
+  release();
+  for (let i = 0; i < 100 && heavy.free() < heavy.slots.length; i++) await delay(10);
+  assert.equal(heavy.free(), heavy.slots.length);
   assert.ok(!existsSync(join(fixture.root, "unwanted")));
 });
 
 test("heavy bash respects the configured shell, exit status, timeout and running cancellation", async (t) => {
   const fixture = workspace(t);
-  const { flock, lock } = isolateHeavyLock(t);
+  const heavy = isolateHeavyLock(t);
   const [tool] = extension();
   const ctx = fixture.context();
   writeFileSync(join(fixture.agent, "settings.json"), JSON.stringify({ shellCommandPrefix: "export PREFIX=ok" }));
@@ -167,7 +172,26 @@ test("heavy bash respects the configured shell, exit status, timeout and running
   await assert.rejects(tool.execute("abort", { command, heavy: true }, controller.signal, (update) => {
     if (text(update).includes("started")) controller.abort();
   }, ctx), /started\n+Command aborted/);
-  assert.equal(spawnSync(flock, ["-n", lock, "true"]).status, 0);
+  assert.equal(heavy.free(), heavy.slots.length);
+});
+
+test("heavy commands run side by side up to the host's slot count, and nested work sees PHI_HEAVY", async (t) => {
+  const fixture = workspace(t);
+  const heavy = isolateHeavyLock(t);
+  const [tool] = extension();
+  const ctx = fixture.context();
+  const stop = new AbortController();
+  const running = heavy.slots.map((_, i) => tool.execute(`run${i}`, { command: `echo "$PHI_HEAVY" > held${i}; exec sleep 15`, heavy: true }, stop.signal, undefined, ctx));
+  const settled = Promise.allSettled(running);
+  t.after(() => stop.abort());
+  for (let i = 0; i < 200 && heavy.slots.some((_, n) => !existsSync(join(fixture.root, `held${n}`))); i++) await delay(10);
+  assert.equal(heavy.free(), 0, "every slot is in use");
+  assert.equal(readFileSync(join(fixture.root, "held0"), "utf8"), "1\n");
+  const queued = tool.execute("queued", { command: "printf third", heavy: true }, undefined, undefined, ctx);
+  await delay(300);
+  stop.abort();
+  await settled;
+  assert.equal(text(await queued), "third");
 });
 
 test("heavy bash notes background processes that outlive the call without the lock", async (t) => {
@@ -175,7 +199,7 @@ test("heavy bash notes background processes that outlive the call without the lo
   isolateHeavyLock(t);
   const [tool] = extension();
   const left = await tool.execute("bg", { command: "sleep 2 >/dev/null 2>&1 & echo $! > pid; echo started", heavy: true }, undefined, undefined, fixture.context());
-  assert.match(text(left), /started\n+phi: background processes run on without the heavy lock/);
+  assert.match(text(left), /started\n+phi: background processes run on without a heavy slot/);
   process.kill(Number(readFileSync(join(fixture.root, "pid"), "utf8")));
   const clean = await tool.execute("fg", { command: "echo done", heavy: true }, undefined, undefined, fixture.context());
   assert.equal(text(clean), "done\n");
@@ -183,11 +207,11 @@ test("heavy bash notes background processes that outlive the call without the lo
 
 test("a broken lock fails instead of running unlocked", async (t) => {
   const fixture = workspace(t);
-  const { wrapper } = isolateHeavyLock(t);
-  writeFileSync(wrapper, "#!/bin/sh\necho 'lock unavailable' >&2; exit 1\n");
+  const heavy = isolateHeavyLock(t);
+  process.env.PHI_HEAVY_LOCK = join(heavy.dir, "missing", "slot");
   const [tool] = extension();
   await assert.rejects(tool.execute("locked", { command: "touch unwanted", heavy: true }, undefined, undefined, fixture.context()),
-    /Cannot acquire heavy lock: lock unavailable/);
+    /Cannot take a heavy slot: .*No such file or directory/);
   assert.ok(!existsSync(join(fixture.root, "unwanted")));
 });
 

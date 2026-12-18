@@ -108,11 +108,11 @@ an agent hc reports status for (such as Pi) needs no marks: `wait` returns when 
 later turn ends or the agent blocks. Input to another unmarked program returns a
 warning, once per panel and program.
 
-`panel_start({heavy: true})` runs the command under the execution host's heavy lock
+`panel_start({heavy: true})` runs the command in one of the execution host's heavy slots
 (bash's [`heavy`](extensions.md#safety)), on the SSH host for a remote session and on
-the machine `on` names. The lock lives exactly as long as the command's process, so its
-exit, `panel_close` or this Pi quitting releases it; no prompt detection is involved.
-The panel prints `phi-heavy: waiting for the heavy lock`, then `phi-heavy: running`;
+the machine `on` names. The slot lives exactly as long as the panel's shell, so the
+command's exit, `panel_close` or this Pi quitting releases it; no prompt detection is
+involved. The panel prints `phi-heavy: waiting for a heavy slot`, then `phi-heavy: running`;
 this Pi watches its log for the second line to update the terminal's `phi.heavy` label
 for the [Herdr agents list](../herdr-app/README.md#heavy-commands). Time spent queued
 counts toward `wait`'s timeout.

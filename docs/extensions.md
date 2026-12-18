@@ -40,15 +40,16 @@ before the model-issued call, then come back to the unchanged questions.
 ## safety
 
 - `bash` is Pi's own tool with a 900-second default timeout
-  ([`lib/bash-tool.ts`](../lib/bash-tool.ts)). With `heavy: true`, one
-  foreground command at a time runs on the execution host, including calls
-  from scripts and over SSH. The host needs bash and util-linux `flock`.
-  Calls share `/tmp/phi-heavy.lock`; the file stays, the lock does not.
+  ([`lib/bash-tool.ts`](../lib/bash-tool.ts)). With `heavy: true`, the command
+  waits for one of the execution host's heavy slots, one per 16 cores (at
+  least one), including calls from scripts and over SSH. The host needs bash
+  and util-linux `flock`. Slots are `/tmp/phi-heavy.<n>.lock`, shared by all
+  accounts; the files stay, the locks do not. The command sees `PHI_HEAVY=1`.
   Waiting is cancellable and does not use the command timeout. A script's
   own deadline still applies. Cancellation, timeout or loss of Pi stops the
-  command's process group. Detached work does not keep the lock; when a job
+  command's process group. Detached work does not keep the slot; when a job
   started with `&` outlives the call, the result says so (best effort: `setsid`
-  escapes the check). Long jobs take the same lock as a heavy
+  escapes the check). Long jobs take the same slots as a heavy
   [panel](orchestration.md#panels-and-wait).
 - `bash`, `edit` and `write` lint the files they change (`lints.ts`: `ty`,
   `shellcheck`, unjustified `String::from_utf8_lossy`). Bash finds the literal paths
