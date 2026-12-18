@@ -84,11 +84,9 @@ export function usageChip(t, stop) {
   if (!accounts.length) return chip.child(data?.error ? "usage !" : "usage …");
   return chip.children(accounts.map((a) => {
     const p = peak(a);
-    // "claude second": the Claude icon, then the account ID (pi-usage labels one per pi-claude-agent account).
-    const [program, ...account] = a.label.split(" ");
+    const program = a.label.split(" ")[0];
     return h_flex().gap(4).items_center()
-      .child(ICONS[program] ? image(ICONS[program]).size(13) : div().text_color(t.dim).child(program))
-      .when(account.length > 0, (el) => el.child(div().text_color(t.dim).child(account.join(" "))))
+      .child(ICONS[program] ? image(ICONS[program]).size(13) : div().text_color(t.dim).child(a.label))
       .child(div().text_color(p == null || stale ? t.dim : usageColor(t, p, t.muted))
         .child(p == null ? "–" : `${Math.round(p)}%`));
   })).when(Boolean(data?.error), (el) => el.child(div().text_color(t.dim).child("!")));

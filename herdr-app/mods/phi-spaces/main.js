@@ -2,6 +2,7 @@
 // Changes: while shared `phi.spaces.local` isn't true (phi-chrome's monitor button) and
 // another machine is known, the "Spaces +" header and this computer's group are left out,
 // unless the active space is on this computer. Right-click opens phi-menu (no worktree items).
+// Remote headers show the hostname and CPU use (./cpu.js).
 
 // Workspace spaces: stable colored avatars, worktrees under their checkout,
 // grouped by machine when more than one is known. After a space's name, the repo
@@ -10,7 +11,8 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout } from "herdr";
+import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, checking } from "herdr";
+import { CPU_INTERVAL, refreshCpu, cpuBadge } from "./cpu.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -23,6 +25,12 @@ function find(node, id) {
 
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
+
+// Keep room for the name and machine controls before adding the two percentages.
+function showCpu() {
+  const sidebar = find(layout(), "sidebar");
+  return window()?.visible !== false && !sidebar?.hidden && (sidebar?.size?.px ?? Infinity) >= 220;
+}
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -107,8 +115,16 @@ export default class Spaces extends View {
       for (const state of Object.values(this.reconnecting)) state.busy = false;
     } catch { this.reconnecting = {}; }
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
+    this.cpu = new Map();
+    if (checking()) return;
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => this.refreshMachines(cx));
+    const poll = cx => {
+      if (showCpu()) refreshCpu(this.cpu, cx);
+      else this.cpu.clear();
+    };
+    poll(cx);
+    cx.timer.every(CPU_INTERVAL, poll);
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, (cx) => this.checkNew(cx));
   }
@@ -379,6 +395,7 @@ export default class Spaces extends View {
     // phi: this computer's group only when asked for or holding the active space.
     this.localHidden = shared("phi.spaces.local") !== true && !rows.some(r => r.w.active && !r.w.machine);
     const machineNames = this.localHidden ? remote : [null, ...remote];
+    const cpu = showCpu() ? this.cpu : null;
     return machineNames.flatMap((m) => {
       const mine = rows.filter((r) => (r.w.machine ?? null) === m);
       const repair = this.reconnecting[m];
@@ -387,6 +404,8 @@ export default class Spaces extends View {
       const rebuilt = this.rebuilt(machine) || !!repair;
       const login = machine?.state === "needs_login" ? `hc machine login ${m}` : null;
       const folded = this.folded.has(m);
+      const usage = connected && m ? cpu?.get(m) : null;
+      const label = usage?.host && usage.host !== m ? `${m} · ${usage.host}` : m ?? "This computer";
       const icon = svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(13).flex_none();
       const badge = div().absolute().right(-3).bottom(-2).size(6).rounded(3).border_1().border_color(t.chrome).bg(connected ? t.ansi2 : t.dim);
       const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
@@ -403,7 +422,8 @@ export default class Spaces extends View {
           .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "machine-add", kind: "dialog", width: 560 }); }).child("⚠")))
         .when(!collapsed, el => el.child(icon))
         .when(collapsed, el => el.child(div().relative().flex_none().child(icon).when(Boolean(m), el => el.child(badge))))
-        .when(!collapsed, el => el.child(div().flex_1().truncate().child(m ?? "This computer"))
+        .when(!collapsed, el => el.child(div().flex_1().min_w(0).truncate().child(label))
+          .when(Boolean(usage), el => el.child(cpuBadge(m, usage, t)))
           .when(!connected && !rebuilt && !login, el => el.child(div().flex_none().child((machine?.state ?? "asleep").replace(/_/g, " "))))
           .when(rebuilt, el => el.child(h_flex().flex_none().gap(3).items_center()
             .child(div().max_w(140).truncate().child(repair?.error || "rebuilt ·"))

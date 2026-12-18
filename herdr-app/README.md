@@ -7,7 +7,7 @@ made from its shipped `main` layout and `tabs` and `pane` mods (Herdr app 0.1.18
 | Path | What it is |
 |---|---|
 | `layouts/phi.json` | Herdr's `main` layout with `phi-tabs` as the tab bar, `phi-pane` as the pane header, `phi-spaces` as the spaces list, `phi-agents` as the agents list, `phi-chrome` as the sidebar's top bar and footer, `phi-menu` as the pane right-click menu, and only the Files side panel (no Changes) |
-| `mods/phi-spaces/` | Herdr's `spaces` list without the "Spaces +" header and this computer's group while another machine is known ([below](#this-computers-spaces)); right-click opens `phi-menu` |
+| `mods/phi-spaces/` | Herdr's `spaces` list with [remote CPU use](#remote-cpu-use), without the "Spaces +" header and this computer's group while another machine is known ([below](#this-computers-spaces)); right-click opens `phi-menu` |
 | `mods/phi-agents/` | Herdr's `agents` list with [heavy commands](#heavy-commands); right-click on an agent opens `phi-menu`'s agent menu ([below](#fork)); sub-agent rows show a phi worker's task title (`phi.title`) or a panel's name (`phi.name`) instead of the program |
 | `mods/phi-menu/` | Herdr's context menus without the worktree items, with Fork for Pi agents ([below](#fork)) |
 | `mods/phi-new-menu/` | Herdr's new menu (terminal, agents, new space) without the worktree items |
@@ -52,8 +52,18 @@ while the window is visible (or "Refresh Claude/Codex usage" in the palette). To
 fixed machine instead, give the tab bar block `"props": {"usageOn": "<machine>"}` (`""`: this
 computer). `pi-usage` reads the stored Claude Code, Codex and Pi logins on that machine and
 never refreshes them. With pi-claude-agent's `accounts.json`, each configured Claude account is
-its own entry (`claude <id>`), shown as the Claude icon followed by the ID. Shares of 75% and
-90% turn the working and blocked colors.
+its own entry in configuration order. The chip shows an icon and percentage per account;
+click for the account IDs. Shares of 75% and 90% turn the working and blocked colors.
+
+## Remote CPU use
+
+Each connected remote's Spaces header shows its hostname (once if it matches the machine
+name) and two percentages: CPU use over the last three seconds and, dimmer, over the last
+minute. Hover for the labels. A dash means not enough samples or no reading.
+
+Every three seconds while the window and sidebar are visible and the sidebar is at least
+220 px wide, the mod runs `head` on each connected remote to read the Linux hostname and
+aggregate `/proc/stat` counters. All cores busy is 100%; I/O wait counts as idle.
 
 ## This computer's spaces
 
@@ -102,6 +112,6 @@ Herdr never updates copies. After a Herdr app update, diff its shipped
 ## License
 
 `mods/phi-tabs/` (except `usage.js`), `mods/phi-pane/` (except `dictation.js` and `mic.svg`),
-`mods/phi-spaces/`, `mods/phi-chrome/`, `mods/phi-agents/` (except `play.svg`), `mods/phi-menu/`, `mods/phi-new-menu/`
+`mods/phi-spaces/` (except `cpu.js`), `mods/phi-chrome/`, `mods/phi-agents/` (except `play.svg`), `mods/phi-menu/`, `mods/phi-new-menu/`
 and `layouts/phi.json` are modified copies of Herdr app files under the
 [Apache License 2.0](LICENSE); the rest is phi's MIT.
